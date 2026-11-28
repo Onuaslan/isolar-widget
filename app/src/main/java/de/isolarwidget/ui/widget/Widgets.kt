@@ -48,6 +48,7 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
+import de.isolarwidget.R
 import de.isolarwidget.data.cache.DayCurve
 import de.isolarwidget.data.cache.PvCache
 import de.isolarwidget.data.cache.PvSnapshot
@@ -56,12 +57,11 @@ import de.isolarwidget.ui.MainActivity
 import de.isolarwidget.worker.SyncScheduler
 import java.time.LocalDate
 
-// Farben wie Vorlage: weiße Karte, dunkler Titel, graue Beschriftung, schwarze Werte
-private val BG = ColorProvider(Color(0xFFFFFFFF))
-private val TITLE = ColorProvider(Color(0xFF3A4048))
-private val LABEL = ColorProvider(Color(0xFF7A828C))
-private val VALUE = ColorProvider(Color(0xFF111418))
-private val WARN = ColorProvider(Color(0xFFD35400))
+// PV-Control-Stil: dunkle Petrol-Karte (Verlauf aus drawable/widget_bg), helle Schrift
+private val TITLE = ColorProvider(Color(0xFFEEF3F3))
+private val LABEL = ColorProvider(Color(0xFF9FADB0))
+private val VALUE = ColorProvider(Color(0xFFEEF3F3))
+private val WARN = ColorProvider(Color(0xFFF2A65A))
 
 /** Aktualisiert beide Widget-Typen (nach Sync, Refresh, Einstellungen). */
 object Widgets {
@@ -108,7 +108,7 @@ class SmallWidget : CacheWidget() {
     }
 }
 
-/** „Mein Zuhause“ 4×2: je eine Mini-Kurve über Tagesertrag (orange) und Tagesverbrauch (blau). */
+/** „Mein Zuhause“ 4×2: je eine Mini-Kurve über Tagesertrag (orange) und Tagesverbrauch (türkis). */
 class WideWidget : CacheWidget() {
     override val breakpoints = setOf(DpSize(250.dp, 40.dp), DpSize(250.dp, WIDE_NO_CURVE), DpSize(250.dp, WIDE_FULL))
 
@@ -139,7 +139,7 @@ class WideWidget : CacheWidget() {
                 Spacer(GlanceModifier.width(20.dp))
                 Column(GlanceModifier.defaultWeight()) {
                     if (showCurve) {
-                        Curve(curve.load, colW, curveH, WidgetGraphics.BLUE, fill = false, labels = labels)
+                        Curve(curve.load, colW, curveH, WidgetGraphics.TURQUOISE, fill = false, labels = labels)
                         Spacer(GlanceModifier.height(gap))
                     }
                     // Knopf nur neben dem Wert, damit „Tagesverbrauch“ die volle Breite hat
@@ -194,7 +194,7 @@ private fun PvSnapshot.todayCurve(): DayCurve =
 @Composable
 private fun Card(compact: Boolean, tight: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier = GlanceModifier.fillMaxSize().background(BG).cornerRadius(22.dp)
+        modifier = GlanceModifier.fillMaxSize().background(ImageProvider(R.drawable.widget_bg)).cornerRadius(24.dp)
             // tight (4×1): weniger Rand oben/unten, sonst wird die Unterkante der Zahlen abgeschnitten
             .padding(horizontal = 18.dp, vertical = if (tight) 4.dp else if (compact) 10.dp else 16.dp)
             .clickable(actionRunCallback<OpenIsolarAction>()),
@@ -265,7 +265,7 @@ private fun RefreshIcon(s: PvSnapshot, icon: Dp, touch: Dp, density: Float) {
                 provider = ImageProvider(
                     WidgetGraphics.refresh(
                         (icon.value * density).toInt(),
-                        if (s.syncing) 0xFFC8CCD0.toInt() else 0xFF8E9399.toInt(),
+                        if (s.syncing) 0xFFE0E8E9.toInt() else 0xFF9FADB0.toInt(),
                     ),
                 ),
                 contentDescription = "Aktualisieren",

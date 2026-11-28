@@ -7,14 +7,17 @@ plugins {
 
 android {
     namespace = "de.isolarwidget"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
-        applicationId = "de.isolarwidget"
+        // Eigene, dauerhafte Play-Store-ID (darf nach der ersten Veröffentlichung nie mehr geändert werden)
+        applicationId = "de.onuaslan.pvcontrol"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // Play-Vorgabe ab 31.08.2026: neue Apps und Updates müssen Android 16 (API 36) als Ziel haben
+        targetSdk = 36
+        // CI setzt VERSION_CODE fortlaufend (Play verlangt bei jedem Upload eine höhere Nummer)
+        versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()
+        versionName = "1.0.0"
         // Muss exakt der Redirect-URL entsprechen, die im iSolarCloud-Developer-Portal hinterlegt ist.
         manifestPlaceholders["oauthScheme"] = "isolarwidget"
         manifestPlaceholders["oauthHost"] = "oauth"
@@ -29,12 +32,26 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        // Upload-Key für Google Play: kommt NUR aus GitHub-Secrets (Umgebungsvariablen), nie aus dem Repo
+        val uploadStore = System.getenv("UPLOAD_KEYSTORE_FILE")
+        if (uploadStore != null) create("upload") {
+            storeFile = file(uploadStore)
+            storePassword = System.getenv("UPLOAD_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("UPLOAD_KEY_ALIAS")
+            keyPassword = System.getenv("UPLOAD_KEY_PASSWORD")
+        }
     }
 
     buildTypes {
-        debug { signingConfig = signingConfigs.getByName("debug") }
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+            // Test-Version kann neben der Play-Version installiert sein (Name siehe src/debug/res)
+            applicationIdSuffix = ".debug"
+        }
         release {
-            isMinifyEnabled = true
+            signingConfig = signingConfigs.findByName("upload")
+            // Ohne Code-Verkleinerung: die App ist klein, und so verhält sich die Play-Version exakt wie die Test-Version
+            isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
@@ -67,6 +84,7 @@ dependencies {
     implementation(libs.datastore.preferences)
     implementation(libs.security.crypto)
     implementation(libs.androidx.browser)
+    implementation(libs.car.app)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")

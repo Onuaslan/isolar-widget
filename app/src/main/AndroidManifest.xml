@@ -15,7 +15,8 @@
     <application
         android:name=".IsolarApp"
         android:allowBackup="false"
-        android:icon="@drawable/ic_sun"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.IsolarWidget">
@@ -62,6 +63,22 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_wide_info" />
         </receiver>
+
+        <!-- Android Auto: Kategorie IoT (nur Anzeige von Zuständen + Aktualisieren) -->
+        <service
+            android:name=".auto.PvCarAppService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.IOT" />
+            </intent-filter>
+        </service>
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="androidx.car.app.minCarApiLevel"
+            android:value="1" />
 
     </application>
 </manifest>

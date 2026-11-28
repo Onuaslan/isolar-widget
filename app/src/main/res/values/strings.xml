@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PV-Widget</string>
+    <string name="app_name">PV Control</string>
     <string name="widget_small_description">Mein Zuhause 2×2: Tagesertrag, Tagesverbrauch, Batterie</string>
     <string name="widget_wide_description">Mein Zuhause 4×2: mit Kurven für Ertrag und Verbrauch</string>
 </resources>
