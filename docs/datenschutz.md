@@ -21,8 +21,8 @@ PV Control zeigt die Werte deiner eigenen Photovoltaik-Anlage aus dem Sungrow-Po
 
 ## Löschen
 
-- „Abmelden“ in den Einstellungen der App löscht Zugangsdaten, Token und zwischengespeicherte Werte.
-- Beim Deinstallieren der App werden alle Daten auf dem Gerät gelöscht.
+- „Abmelden“ in den Einstellungen der App löscht Anmelde-Token, Anlagenauswahl und zwischengespeicherte Werte.
+- Deinstallieren der App oder „Speicher/Daten löschen“ in den Android-Einstellungen entfernt alle Daten einschließlich der Zugangsdaten vom Gerät.
 - Eine Datensicherung in die Google-Cloud ist abgeschaltet.
 
 ## Berechtigungen
