@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         // Eigene, dauerhafte Play-Store-ID (darf nach der ersten Veröffentlichung nie mehr geändert werden)
-        applicationId = "de.onuaslan.pvcontrol"
+        applicationId = "com.pv.meineapp"
         minSdk = 26
         // Play-Vorgabe ab 31.08.2026: neue Apps und Updates müssen Android 16 (API 36) als Ziel haben
         targetSdk = 36
