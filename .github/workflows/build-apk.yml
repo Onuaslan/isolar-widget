@@ -11,6 +11,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # Fortlaufende Versionsnummer für Google Play (jeder Upload braucht eine höhere)
+      VERSION_CODE: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
 
@@ -60,13 +63,42 @@ jobs:
           name: pv-widget-apk
           path: pv-widget.apk
 
+      # Upload-Key für Google Play liegt ausschließlich in den GitHub-Secrets, nie im Repo.
+      - name: Upload-Key bereitstellen
+        env:
+          KEYSTORE_B64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+            echo "UPLOAD_KEYSTORE_FILE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Secrets für den Upload-Key fehlen – das .aab wird unsigniert gebaut."
+          fi
+
+      - name: Play-Bundle (.aab) bauen
+        env:
+          UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.UPLOAD_KEYSTORE_PASSWORD }}
+          UPLOAD_KEY_ALIAS: ${{ secrets.UPLOAD_KEY_ALIAS }}
+          UPLOAD_KEY_PASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
+        run: |
+          gradle :app:bundleRelease --no-daemon
+          cp app/build/outputs/bundle/release/app-release.aab pv-control.aab
+          if jarsigner -verify pv-control.aab | grep -q "jar verified"; then echo "Bundle ist signiert."; else echo "::warning::Bundle ist NICHT signiert."; fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pv-control-aab
+          path: pv-control.aab
+
       # Fester Release "latest": Download-Link bleibt immer gleich, ideal fürs Handy.
       - name: Release "latest" aktualisieren
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: Aktuelle Test-Version
-          body: "Automatisch gebaut aus ${{ github.sha }}. Am Handy: pv-widget.apk antippen, installieren (Installation aus unbekannten Quellen erlauben)."
+          body: "Automatisch gebaut aus ${{ github.sha }}. Am Handy: pv-widget.apk antippen, installieren (Installation aus unbekannten Quellen erlauben). pv-control.aab ist das Bundle für Google Play."
           prerelease: true
           make_latest: false
-          files: pv-widget.apk
+          files: |
+            pv-widget.apk
+            pv-control.aab
