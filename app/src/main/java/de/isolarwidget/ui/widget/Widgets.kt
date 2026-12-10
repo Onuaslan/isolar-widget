@@ -249,7 +249,7 @@ private fun MiddleBlock(s: PvSnapshot) {
     val cfg = LocalCfg.current
     val density = LocalContext.current.resources.displayMetrics.density
     val v = s.values
-    val amp = Surplus.ampel(v?.pvPowerW, v?.loadPowerW, cfg.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
+    val amp = Surplus.ampel(v, cfg.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
     val (ampColor, _) = ampelLabel(amp.ampel, amp.surplusW)
     // Kurz, damit es neben der Pille passt: „1,8 kW übrig“, „0,4 kW knapp“, „1,2 kW Bezug“
     val ampText = when (amp.ampel) {
@@ -470,7 +470,7 @@ private fun AmpelPill(s: PvSnapshot, compact: Boolean) {
     val st = LocalStyle.current
     val cfg = LocalCfg.current
     val v = s.values
-    val amp = Surplus.ampel(v?.pvPowerW, v?.loadPowerW, cfg.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
+    val amp = Surplus.ampel(v, cfg.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
     val (color, text) = ampelLabel(amp.ampel, amp.surplusW)
     // Im hellen Design dunklere Schrift, damit Gelb/Grün auf hellem Grund lesbar bleiben
     val textColor = if (st.dark) color else Color(
@@ -614,7 +614,7 @@ class NowWidget : CacheWidget() {
         val cfg = LocalCfg.current
         val density = LocalContext.current.resources.displayMetrics.density
         val v = s.values
-        val amp = Surplus.ampel(v?.pvPowerW, v?.loadPowerW, cfg.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
+        val amp = Surplus.ampel(v, cfg.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
         val (color, _) = ampelLabel(amp.ampel, amp.surplusW)
         val headline = when (amp.ampel) {
             Ampel.GRUEN -> "Strom übrig"

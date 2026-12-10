@@ -1,5 +1,7 @@
 package de.isolarwidget.logic
 
+import de.isolarwidget.data.cache.PvValues
+
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.time.temporal.IsoFields
@@ -12,18 +14,38 @@ import kotlin.math.max
 /** Ampel im Widget: wie sehr sich zusätzliche Verbraucher gerade lohnen. */
 enum class Ampel { GRUEN, GELB, ROT, GRAU }
 
-data class AmpelState(val ampel: Ampel, /** Überschuss in W (PV − Hauslast), negativ = Bezug aus Netz/Akku. */ val surplusW: Double?)
+data class AmpelState(val ampel: Ampel, /** Überschuss in W, negativ = Bezug aus Netz/Akku. */ val surplusW: Double?)
 
 object Surplus {
     /** Werte älter als das gelten für die Ampel nicht mehr (grau). */
     const val MAX_AGE_MS = 15 * 60 * 1000L
 
-    /** Überschuss = PV-Leistung − Hauslast (Akku-Ladung zählt als nutzbarer Überschuss). */
-    fun surplusW(pvW: Double?, loadW: Double?): Double? =
-        if (pvW == null || loadW == null) null else pvW - loadW
+    /** Kleiner Netzbezug (Regel-Schwankung des Wechselrichters) zählt noch nicht als Bezug. */
+    const val GRID_TOLERANCE_W = 50.0
 
-    fun ampel(pvW: Double?, loadW: Double?, greenFromW: Int, updatedMs: Long?, nowMs: Long): AmpelState {
-        val s = surplusW(pvW, loadW)
+    /**
+     * Echter Überschuss aus der Energiebilanz am Hausanschluss: Einspeisung + Akku-Ladung − Netzbezug − Akku-Entladung.
+     * [gridW]: + Bezug / − Einspeisung, [batteryW]: + Laden / − Entladen.
+     * Bezieht das Haus Strom aus dem Netz, gibt es keinen Überschuss, egal was PV und Hauslast melden
+     * (die PV-Leistung der Anlage kann z. B. die Akku-Entladung mitzählen oder zu einem anderen Zeitpunkt stammen).
+     * Nur wenn keine Netzleistung vorliegt: PV − Hauslast als Notlösung.
+     */
+    fun surplusW(pvW: Double?, loadW: Double?, gridW: Double?, batteryW: Double?): Double? {
+        if (gridW != null) {
+            if (gridW > GRID_TOLERANCE_W) return -gridW
+            return -gridW + (batteryW ?: 0.0)
+        }
+        return if (pvW == null || loadW == null) null else pvW - loadW
+    }
+
+    /** Zurückgerechnete Akku-Leistung (PV + Netz − Haus) zählt nicht: sie hätte denselben Fehler wie PV − Haus. */
+    fun surplusW(v: PvValues?): Double? =
+        v?.let { surplusW(it.pvPowerW, it.loadPowerW, it.gridPowerW, it.batteryPowerW?.takeIf { _ -> it.batteryMeasured }) }
+
+    fun ampel(v: PvValues?, greenFromW: Int, updatedMs: Long?, nowMs: Long): AmpelState =
+        ampelFor(surplusW(v), greenFromW, updatedMs, nowMs)
+
+    fun ampelFor(s: Double?, greenFromW: Int, updatedMs: Long?, nowMs: Long): AmpelState {
         if (s == null || updatedMs == null || nowMs - updatedMs > MAX_AGE_MS) return AmpelState(Ampel.GRAU, s)
         val a = when {
             s >= greenFromW -> Ampel.GRUEN

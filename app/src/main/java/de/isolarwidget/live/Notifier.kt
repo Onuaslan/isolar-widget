@@ -61,7 +61,7 @@ object Notifier {
         val title = if (v == null) "Noch keine Daten" else listOf(
             "PV ${Format.powerShort(v.pvPowerW)}", "Haus ${Format.powerShort(v.loadPowerW)}", "Akku ${Format.percent(v.batterySocPct)}",
         ).joinToString(" · ")
-        val amp = Surplus.ampel(v?.pvPowerW, v?.loadPowerW, settings.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
+        val amp = Surplus.ampel(v, settings.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
         return NotificationCompat.Builder(context, CH_LIVE)
             .setSmallIcon(R.drawable.ic_stat_sun)
             .setColor(ACCENT)

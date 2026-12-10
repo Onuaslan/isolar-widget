@@ -74,7 +74,7 @@ private fun monthName(m: Int) = java.time.Month.of(m).getDisplayName(JTextStyle.
 @Composable
 fun NowCard(snap: PvSnapshot, cfg: Settings, modifier: Modifier = Modifier) {
     val v = snap.values
-    val amp = Surplus.ampel(v?.pvPowerW, v?.loadPowerW, cfg.ampelGreenW, snap.lastUpdatedEpochMs, System.currentTimeMillis())
+    val amp = Surplus.ampel(v, cfg.ampelGreenW, snap.lastUpdatedEpochMs, System.currentTimeMillis())
     val (color, text) = when (amp.ampel) {
         Ampel.GRUEN -> Pv.Green to "Überschuss ${Format.powerShort(amp.surplusW)}"
         Ampel.GELB -> Pv.Yellow to "Knapp ${Format.powerShort(amp.surplusW)}"

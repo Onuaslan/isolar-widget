@@ -111,7 +111,7 @@ class PvRepository private constructor(context: Context) {
                     val pv = values.pvPowerW; val load = values.loadPowerW
                     if (grid != null && pv != null && load != null) pv + grid - load else null
                 }
-                values.copy(gridPowerW = grid, batteryPowerW = batt)
+                values.copy(gridPowerW = grid, batteryPowerW = batt, batteryMeasured = devBatt != null)
             }
         }
         val curve = if (result.isSuccess && plantId != null) loadCurve(plantId, cache.current().curve) else null

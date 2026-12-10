@@ -44,7 +44,7 @@ object SyncRunner {
             val v = snap.values
             val (state, actions) = NotifyRules.evaluate(
                 soc = v?.batterySocPct,
-                surplusW = Surplus.surplusW(v?.pvPowerW, v?.loadPowerW),
+                surplusW = Surplus.surplusW(v),
                 feedInW = v?.gridPowerW?.let { if (it < 0) -it else 0.0 },
                 cfg = cfg.notify, state = settings.notifyState(),
                 now = LocalDateTime.now(), nowMs = System.currentTimeMillis(),
