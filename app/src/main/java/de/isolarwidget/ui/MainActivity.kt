@@ -138,7 +138,7 @@ class MainActivity : ComponentActivity() {
         val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) vm.usePhoneLocation() else vm.locationDenied()
         }
-        val usePhoneLocation = {
+        val usePhoneLocation: () -> Unit = {
             if (de.isolarwidget.data.forecast.PhoneLocation.hasPermission(this@MainActivity)) vm.usePhoneLocation()
             else locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
         }
