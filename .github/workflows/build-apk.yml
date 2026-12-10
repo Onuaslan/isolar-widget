@@ -85,7 +85,13 @@ jobs:
         run: |
           gradle :app:bundleRelease --no-daemon
           cp app/build/outputs/bundle/release/app-release.aab pv-control.aab
-          if jarsigner -verify pv-control.aab | grep -q "jar verified"; then echo "Bundle ist signiert."; else echo "::warning::Bundle ist NICHT signiert."; fi
+          # Nur signierte Bundles werden veröffentlicht (Google Play nimmt keine unsignierten an).
+          if jarsigner -verify pv-control.aab | grep -q "jar verified"; then
+            echo "Bundle ist signiert."
+          else
+            echo "::warning::Bundle ist NICHT signiert – wird nicht veröffentlicht."
+            mv pv-control.aab pv-control-unsigniert.aab
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
@@ -117,5 +123,7 @@ jobs:
           body: "Automatisch gebaut aus ${{ github.ref_name }} (${{ github.sha }}). Am Handy: pv-widget.apk antippen und installieren – ersetzt die bisherige Test-Version, Daten bleiben erhalten."
           prerelease: true
           make_latest: false
+          fail_on_unmatched_files: false
           files: |
             pv-widget.apk
+            pv-control.aab
