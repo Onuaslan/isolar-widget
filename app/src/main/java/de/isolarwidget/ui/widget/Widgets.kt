@@ -468,7 +468,7 @@ class NowWidget : CacheWidget() {
         val sub = when (amp.ampel) {
             Ampel.GRUEN, Ampel.GELB -> "${Format.powerShort(amp.surplusW)} Überschuss"
             Ampel.ROT -> "${Format.powerShort(amp.surplusW?.let { -it })} Bezug"
-            Ampel.GRAU -> "Tippe auf die Ampel zum Aktualisieren"
+            Ampel.GRAU -> "Ampel antippen zum Aktualisieren"
         }
         val headColor = if (st.dark) color else Color(red = color.red * 0.62f, green = color.green * 0.62f, blue = color.blue * 0.62f, alpha = 1f)
         val lit = when (amp.ampel) { Ampel.ROT -> 0; Ampel.GELB -> 1; Ampel.GRUEN -> 2; Ampel.GRAU -> -1 }

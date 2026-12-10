@@ -44,7 +44,7 @@ object WidgetGraphics {
             val sweep = (pct.coerceIn(0.0, 100.0) * 3.6).toFloat()
             val colors = if (accent.size == 1) intArrayOf(accent[0], accent[0]) else accent
             val shader = android.graphics.SweepGradient(s / 2f, s / 2f, colors, null).apply {
-                setLocalMatrix(android.graphics.Matrix().apply { postRotate(-90f, s / 2f, s / 2f) })
+                setLocalMatrix(android.graphics.Matrix().apply { postRotate(-100f, s / 2f, s / 2f) })
             }
             c.drawArc(r, -90f, sweep, false, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE; strokeWidth = stroke; strokeCap = Paint.Cap.ROUND; this.shader = shader
