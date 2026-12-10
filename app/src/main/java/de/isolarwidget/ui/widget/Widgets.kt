@@ -391,11 +391,11 @@ private fun ValueBlock(
 ) {
     val st = LocalStyle.current
     Column(if (trailing != null) GlanceModifier.fillMaxWidth() else GlanceModifier) {
-        Text(label, style = TextStyle(color = st.label, fontSize = if (compact) 11.sp else 13.sp), maxLines = 1)
+        Text(label, style = TextStyle(color = st.label, fontSize = (if (compact) 11.sp else 13.sp).fix()), maxLines = 1)
         if (!compact) Spacer(GlanceModifier.height(2.dp))
         Row(if (trailing != null) GlanceModifier.fillMaxWidth() else GlanceModifier, verticalAlignment = Alignment.Bottom) {
-            Text(Format.number(kwh), style = TextStyle(color = st.value, fontSize = size, fontWeight = FontWeight.Bold), maxLines = 1)
-            Text(" kWh", style = TextStyle(color = st.value, fontSize = if (compact) 11.sp else 13.sp), maxLines = 1, modifier = GlanceModifier.padding(bottom = if (compact) 2.dp else 3.dp))
+            Text(Format.number(kwh), style = TextStyle(color = st.value, fontSize = size.fix(), fontWeight = FontWeight.Bold), maxLines = 1)
+            Text(" kWh", style = TextStyle(color = st.value, fontSize = (if (compact) 11.sp else 13.sp).fix()), maxLines = 1, modifier = GlanceModifier.padding(bottom = if (compact) 2.dp else 3.dp))
             if (trailing != null) {
                 Spacer(GlanceModifier.defaultWeight())
                 trailing()
