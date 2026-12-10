@@ -128,4 +128,16 @@ class WidgetLayoutPreviewTest {
     @Test fun tallLow() = render("widget_wide_4x3_wenig.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(345.dp, 280.dp), o = outlook(SunLevel.WENIG))
     @Test fun tallNoForecast() = render("widget_wide_4x3_ohne_prognose.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(345.dp, 280.dp))
     @Test fun tallLight() = render("widget_wide_4x3_hell.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(345.dp, 280.dp), cfg = Settings(theme = ThemeMode.HELL), o = outlook(SunLevel.GUT))
+
+    // ---- wie auf dem Honor: große Systemschrift, schmaleres Widget ----
+    private fun honor(block: () -> Unit) {
+        RuntimeEnvironment.setFontScale(1.15f)
+        try { block() } finally { RuntimeEnvironment.setFontScale(1f) }
+    }
+    private val honorSnap get() = snap.copy(values = snap.values!!.copy(consumptionTodayKwh = 15.2, dailyYieldKwh = 3.0, pvPowerW = 2600.0, loadPowerW = 800.0))
+
+    @Test fun honorSmall() = honor { render("widget_small_honor.png", SmallWidget(), DpSize(110.dp, 172.dp), DpSize(150.dp, 180.dp), honorSnap) }
+    @Test fun honorTallGood() = honor { render("widget_wide_4x3_honor_gut.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(310.dp, 255.dp), honorSnap, o = outlook(SunLevel.GUT)) }
+    @Test fun honorTallLow() = honor { render("widget_wide_4x3_honor_wenig.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(310.dp, 255.dp), honorSnap, o = outlook(SunLevel.WENIG)) }
+    @Test fun honorTallNone() = honor { render("widget_wide_4x3_honor_ohne.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(310.dp, 255.dp), honorSnap) }
 }

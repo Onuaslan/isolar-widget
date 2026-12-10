@@ -135,10 +135,19 @@ class SmallWidget : CacheWidget() {
         CompositionLocalProvider(LocalTextFix provides fontScale.coerceAtLeast(1f)) { Card(c) {
             Header(s, c)
             Spacer(GlanceModifier.defaultWeight())
-            ValueBlock("Tagesertrag", s.values?.dailyYieldKwh, if (c) 18.sp else 23.sp, c)
+            // Werte so groß wie möglich, aber nie abgeschnitten: Platz = Breite − Knopf − „ kWh“.
+            // Schrift ist hier per LocalTextFix von der Systemgröße entkoppelt, sp entspricht also dp.
+            val density = LocalContext.current.resources.displayMetrics.density
+            val touch = if (c) 24.dp else 28.dp
+            val unitW = (if (c) 11f else 13f) * 0.6f * 4
+            val longest = maxOf(Format.number(s.values?.dailyYieldKwh).length, Format.number(s.values?.consumptionTodayKwh).length)
+            val fit = ((realWidth() - 36.dp - touch - 4.dp).value - unitW) / (longest * 0.64f)
+            val valueSize = minOf(if (c) 18f else 23f, fit).coerceAtLeast(12f).sp
+            ValueBlock("Tagesertrag", s.values?.dailyYieldKwh, valueSize, c)
             Spacer(GlanceModifier.height(if (c) 4.dp else 10.dp))
-            BottomRow(s, c) {
-                ValueBlock("Tagesverbrauch", s.values?.consumptionTodayKwh, if (c) 18.sp else 23.sp, c)
+            // Knopf nur neben dem Wert, damit „Tagesverbrauch“ die volle Breite hat
+            ValueBlock("Tagesverbrauch", s.values?.consumptionTodayKwh, valueSize, c) {
+                RefreshIcon(s, if (c) 16.dp else 18.dp, touch, density)
             }
         } }
     }
@@ -200,6 +209,26 @@ class WideWidget : CacheWidget() {
 
 // ---------------- Mittelteil im 4×3 ----------------
 
+/**
+ * Schriftgröße, bei der [text] in [width] passt: höchstens [maxSp], kleiner nur wenn nötig.
+ * Berücksichtigt die Systemschriftgröße (fontScale), damit nichts mit „…“ abgeschnitten wird.
+ */
+@Composable
+private fun fitSp(text: String, width: Dp, maxSp: Float, bold: Boolean = false): TextUnit {
+    val scale = LocalContext.current.resources.configuration.fontScale.coerceAtLeast(0.5f)
+    val em = if (bold) 0.62f else 0.56f          // mittlere Zeichenbreite (großzügig geschätzt)
+    val fitting = width.value / (text.length.coerceAtLeast(1) * em) / scale
+    return minOf(maxSp, fitting).coerceAtLeast(7f).sp
+}
+
+/** Längste Zeile, wenn [text] möglichst gleichmäßig auf zwei Zeilen umbricht. */
+private fun longestOfTwoLines(text: String): String {
+    val w = text.split(' ')
+    if (w.size < 2) return text
+    return (1 until w.size).map { i -> listOf(w.take(i).joinToString(" "), w.drop(i).joinToString(" ")) }
+        .minByOrNull { l -> l.maxOf { it.length } }!!.maxByOrNull { it.length }!!
+}
+
 private val SUN_GOOD = Color(0xFF7FE0B4)
 
 /** Farbe der Tagesstufe; im hellen Design abgedunkelt. */
@@ -221,10 +250,19 @@ private fun MiddleBlock(s: PvSnapshot) {
     val density = LocalContext.current.resources.displayMetrics.density
     val v = s.values
     val amp = Surplus.ampel(v?.pvPowerW, v?.loadPowerW, cfg.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
-    val (ampColor, ampText) = ampelLabel(amp.ampel, amp.surplusW)
+    val (ampColor, _) = ampelLabel(amp.ampel, amp.surplusW)
+    // Kurz, damit es neben der Pille passt: „1,8 kW übrig“, „0,4 kW knapp“, „1,2 kW Bezug“
+    val ampText = when (amp.ampel) {
+        Ampel.GRUEN -> "${Format.powerShort(amp.surplusW)} übrig"
+        Ampel.GELB -> "${Format.powerShort(amp.surplusW)} knapp"
+        Ampel.ROT -> "${Format.powerShort(amp.surplusW?.let { -it })} Bezug"
+        Ampel.GRAU -> "nicht aktuell"
+    }
     val lit = when (amp.ampel) { Ampel.ROT -> 0; Ampel.GELB -> 1; Ampel.GRUEN -> 2; Ampel.GRAU -> -1 }
     val rec = SunForecast.recommend(LocalOutlook.current.days, LocalDateTime.now())
-    val ring = (realHeight() - WIDE_FULL - 22.dp).coerceIn(40.dp, 62.dp)
+    // Mit Empfehlung etwas kleinere Kreise, damit der Text links Platz hat
+    val ring = (realHeight() - WIDE_FULL - 22.dp).coerceIn(40.dp, if (rec != null) 52.dp else 62.dp)
+    val leftW = realWidth() - 36.dp - ring * 2 - 18.dp
     Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(GlanceModifier.defaultWeight()) {
             if (cfg.ampelInWidget || rec == null) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -233,20 +271,21 @@ private fun MiddleBlock(s: PvSnapshot) {
                     contentDescription = "Ampel: $ampText, tippen zum Aktualisieren",
                     modifier = GlanceModifier.size(40.dp, 14.dp).clickable(actionRunCallback<RefreshAction>()),
                 )
-                Text("  $ampText", style = TextStyle(color = st.label, fontSize = 10.sp), maxLines = 1)
+                Text("  $ampText", style = TextStyle(color = st.label, fontSize = fitSp("  $ampText", leftW - 42.dp, 10f)), maxLines = 1)
             }
             if (rec != null) {
                 val col = levelColor(rec.level)
                 Spacer(GlanceModifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(
-                        provider = ImageProvider(WidgetGraphics.weather(rec.level.ordinal, (30 * density).toInt(), col.toArgbInt())),
-                        contentDescription = null, modifier = GlanceModifier.size(30.dp),
+                        provider = ImageProvider(WidgetGraphics.weather(rec.level.ordinal, (26 * density).toInt(), col.toArgbInt())),
+                        contentDescription = null, modifier = GlanceModifier.size(26.dp),
                     )
-                    Spacer(GlanceModifier.width(8.dp))
+                    Spacer(GlanceModifier.width(6.dp))
+                    val textW = leftW - 32.dp
                     Column {
-                        Text(rec.headline, style = TextStyle(color = ColorProvider(col), fontSize = 14.sp, fontWeight = FontWeight.Bold), maxLines = 2)
-                        Text(rec.sub, style = TextStyle(color = st.label, fontSize = 9.sp), maxLines = 2)
+                        Text(rec.headline, style = TextStyle(color = ColorProvider(col), fontSize = fitSp(longestOfTwoLines(rec.headline), textW, 14f, bold = true), fontWeight = FontWeight.Bold), maxLines = 2)
+                        Text(rec.sub, style = TextStyle(color = st.label, fontSize = fitSp(longestOfTwoLines(rec.sub), textW, 9f)), maxLines = 2)
                     }
                 }
             } else {
@@ -255,7 +294,7 @@ private fun MiddleBlock(s: PvSnapshot) {
                 }
                 val headColor = if (st.dark) ampColor else Color(red = ampColor.red * 0.62f, green = ampColor.green * 0.62f, blue = ampColor.blue * 0.62f, alpha = 1f)
                 Spacer(GlanceModifier.height(4.dp))
-                Text(headline, style = TextStyle(color = ColorProvider(headColor), fontSize = 15.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                Text(headline, style = TextStyle(color = ColorProvider(headColor), fontSize = fitSp(headline, leftW, 15f, bold = true), fontWeight = FontWeight.Bold), maxLines = 1)
             }
         }
         Spacer(GlanceModifier.width(8.dp))
@@ -633,17 +672,6 @@ class NowWidget : CacheWidget() {
         }
     }
 
-    /**
-     * Schriftgröße, bei der [text] in [width] passt: höchstens [maxSp], kleiner nur wenn nötig.
-     * Berücksichtigt die Systemschriftgröße (fontScale), damit nichts mit „…“ abgeschnitten wird.
-     */
-    @Composable
-    private fun fitSp(text: String, width: Dp, maxSp: Float, bold: Boolean = false): TextUnit {
-        val scale = LocalContext.current.resources.configuration.fontScale.coerceAtLeast(0.5f)
-        val em = if (bold) 0.62f else 0.56f          // mittlere Zeichenbreite (großzügig geschätzt)
-        val fitting = width.value / (text.length.coerceAtLeast(1) * em) / scale
-        return minOf(maxSp, fitting).coerceAtLeast(7f).sp
-    }
 }
 
 class NowWidgetReceiver : GlanceAppWidgetReceiver() {
