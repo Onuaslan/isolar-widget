@@ -9,6 +9,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
@@ -460,10 +461,10 @@ class NowWidget : CacheWidget() {
         val amp = Surplus.ampel(v?.pvPowerW, v?.loadPowerW, cfg.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
         val (color, _) = ampelLabel(amp.ampel, amp.surplusW)
         val headline = when (amp.ampel) {
-            Ampel.GRUEN -> "Verbraucher lohnen sich"
-            Ampel.GELB -> "Nur kleine Verbraucher"
-            Ampel.ROT -> "Strom aus Netz/Akku"
-            Ampel.GRAU -> "Werte nicht aktuell"
+            Ampel.GRUEN -> "Strom übrig"
+            Ampel.GELB -> "Wenig übrig"
+            Ampel.ROT -> "Kein Überschuss"
+            Ampel.GRAU -> "Nicht aktuell"
         }
         val sub = when (amp.ampel) {
             Ampel.GRUEN, Ampel.GELB -> "${Format.powerShort(amp.surplusW)} Überschuss"
@@ -475,6 +476,10 @@ class NowWidget : CacheWidget() {
         val (stand, standColor) = standLine(s)
         // Ringe so groß wie Platz ist (Breite: zwei nebeneinander, Höhe: unter dem Text)
         val ring = minOf((realWidth() - 36.dp - 12.dp) / 2, realHeight() - 118.dp).coerceIn(36.dp, 72.dp)
+        // Texte verkleinern statt abschneiden (große Systemschrift, schmale Widgets)
+        val inner = realWidth() - 36.dp
+        // beide Ringbeschriftungen gleich groß, bemessen am längeren Wort
+        val labelSp = fitSp("Eigenverbr.", (inner - 12.dp) / 2, 10f)
         Card(compact = false) {
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Column(GlanceModifier.defaultWeight()) {
@@ -487,19 +492,19 @@ class NowWidget : CacheWidget() {
                     modifier = GlanceModifier.size(16.dp, 44.dp).clickable(actionRunCallback<RefreshAction>()),
                 )
             }
-            Text(headline, style = TextStyle(color = ColorProvider(headColor), fontSize = 12.sp, fontWeight = FontWeight.Bold), maxLines = 1)
-            Text(sub, style = TextStyle(color = st.label, fontSize = 10.sp), maxLines = 1)
+            Text(headline, style = TextStyle(color = ColorProvider(headColor), fontSize = fitSp(headline, inner, 12f, bold = true), fontWeight = FontWeight.Bold), maxLines = 1)
+            Text(sub, style = TextStyle(color = st.label, fontSize = fitSp(sub, inner, 10f)), maxLines = 1)
             Spacer(GlanceModifier.defaultWeight())
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                RingColumn(Quotas.autarky(v?.consumptionTodayKwh, v?.gridBuyTodayKwh), "Autarkie", ring, density)
+                RingColumn(Quotas.autarky(v?.consumptionTodayKwh, v?.gridBuyTodayKwh), "Autarkie", ring, density, labelSp)
                 Spacer(GlanceModifier.width(12.dp))
-                RingColumn(Quotas.selfConsumption(v?.dailyYieldKwh, v?.feedInTodayKwh), "Eigenverbr.", ring, density)
+                RingColumn(Quotas.selfConsumption(v?.dailyYieldKwh, v?.feedInTodayKwh), "Eigenverbr.", ring, density, labelSp)
             }
         }
     }
 
     @Composable
-    private fun androidx.glance.layout.RowScope.RingColumn(pct: Double?, label: String, size: Dp, density: Float) {
+    private fun androidx.glance.layout.RowScope.RingColumn(pct: Double?, label: String, size: Dp, density: Float, labelSp: TextUnit) {
         val st = LocalStyle.current
         Column(GlanceModifier.defaultWeight(), horizontalAlignment = Alignment.CenterHorizontally) {
             Image(
@@ -507,8 +512,20 @@ class NowWidget : CacheWidget() {
                 contentDescription = "$label ${Format.percent(pct)}",
                 modifier = GlanceModifier.size(size),
             )
-            Text(label, style = TextStyle(color = st.label, fontSize = 10.sp), maxLines = 1)
+            Text(label, style = TextStyle(color = st.label, fontSize = labelSp), maxLines = 1)
         }
+    }
+
+    /**
+     * Schriftgröße, bei der [text] in [width] passt: höchstens [maxSp], kleiner nur wenn nötig.
+     * Berücksichtigt die Systemschriftgröße (fontScale), damit nichts mit „…“ abgeschnitten wird.
+     */
+    @Composable
+    private fun fitSp(text: String, width: Dp, maxSp: Float, bold: Boolean = false): TextUnit {
+        val scale = LocalContext.current.resources.configuration.fontScale.coerceAtLeast(0.5f)
+        val em = if (bold) 0.62f else 0.56f          // mittlere Zeichenbreite (großzügig geschätzt)
+        val fitting = width.value / (text.length.coerceAtLeast(1) * em) / scale
+        return minOf(maxSp, fitting).coerceAtLeast(7f).sp
     }
 }
 
