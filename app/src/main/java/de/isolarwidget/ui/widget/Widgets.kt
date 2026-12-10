@@ -250,14 +250,9 @@ private fun MiddleBlock(s: PvSnapshot) {
     val density = LocalContext.current.resources.displayMetrics.density
     val v = s.values
     val amp = Surplus.ampel(v, cfg.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
-    val (ampColor, _) = ampelLabel(amp.ampel, amp.surplusW)
+    val (ampColor, _) = ampelLabel(amp)
     // Kurz, damit es neben der Pille passt: „1,8 kW übrig“, „0,4 kW knapp“, „1,2 kW Bezug“
-    val ampText = when (amp.ampel) {
-        Ampel.GRUEN -> "${Format.powerShort(amp.surplusW)} übrig"
-        Ampel.GELB -> "${Format.powerShort(amp.surplusW)} knapp"
-        Ampel.ROT -> "${Format.powerShort(amp.surplusW?.let { -it })} Bezug"
-        Ampel.GRAU -> "nicht aktuell"
-    }
+    val ampText = Format.ampel(amp, short = true)
     val lit = when (amp.ampel) { Ampel.ROT -> 0; Ampel.GELB -> 1; Ampel.GRUEN -> 2; Ampel.GRAU -> -1 }
     val rec = SunForecast.recommend(LocalOutlook.current.days, LocalDateTime.now())
     // Mit Empfehlung etwas kleinere Kreise, damit der Text links Platz hat
@@ -457,13 +452,13 @@ private val YELLOW = Color(0xFFF4C95D)
 private val RED = Color(0xFFF07F4F)
 private val GRAY = Color(0xFF8B989B)
 
-/** Farbe und kurzer Text der Ampel („Überschuss 1,9 kW“, „Knapp 0,4 kW“, „Bezug 1,2 kW“). */
-private fun ampelLabel(a: Ampel, w: Double?): Pair<Color, String> = when (a) {
-    Ampel.GRUEN -> GREEN to "Überschuss ${Format.powerShort(w)}"
-    Ampel.GELB -> YELLOW to "Knapp ${Format.powerShort(w)}"
-    Ampel.ROT -> RED to "Bezug ${Format.powerShort(w?.let { -it })}"
-    Ampel.GRAU -> GRAY to "nicht aktuell"
-}
+/** Farbe und kurzer Text der Ampel („Überschuss 1,9 kW“, „Bezug 1,2 kW“, „Akku versorgt 1,2 kW“). */
+private fun ampelLabel(a: de.isolarwidget.logic.AmpelState): Pair<Color, String> = when (a.ampel) {
+    Ampel.GRUEN -> GREEN
+    Ampel.GELB -> YELLOW
+    Ampel.ROT -> RED
+    Ampel.GRAU -> GRAY
+} to Format.ampel(a)
 
 @Composable
 private fun AmpelPill(s: PvSnapshot, compact: Boolean) {
@@ -471,7 +466,7 @@ private fun AmpelPill(s: PvSnapshot, compact: Boolean) {
     val cfg = LocalCfg.current
     val v = s.values
     val amp = Surplus.ampel(v, cfg.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
-    val (color, text) = ampelLabel(amp.ampel, amp.surplusW)
+    val (color, text) = ampelLabel(amp)
     // Im hellen Design dunklere Schrift, damit Gelb/Grün auf hellem Grund lesbar bleiben
     val textColor = if (st.dark) color else Color(
         red = color.red * 0.62f, green = color.green * 0.62f, blue = color.blue * 0.62f, alpha = 1f,
@@ -483,7 +478,7 @@ private fun AmpelPill(s: PvSnapshot, compact: Boolean) {
     ) {
         Text("● ", style = TextStyle(color = ColorProvider(color), fontSize = 9.sp), maxLines = 1)
         Text(
-            if (compact) text.substringAfter(' ') else text,
+            if (compact) Format.ampel(amp, short = true) else text,
             style = TextStyle(color = ColorProvider(textColor), fontSize = 10.sp, fontWeight = FontWeight.Medium), maxLines = 1,
         )
     }
@@ -615,7 +610,7 @@ class NowWidget : CacheWidget() {
         val density = LocalContext.current.resources.displayMetrics.density
         val v = s.values
         val amp = Surplus.ampel(v, cfg.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
-        val (color, _) = ampelLabel(amp.ampel, amp.surplusW)
+        val (color, _) = ampelLabel(amp)
         val headline = when (amp.ampel) {
             Ampel.GRUEN -> "Strom übrig"
             Ampel.GELB -> "Wenig übrig"
@@ -624,7 +619,7 @@ class NowWidget : CacheWidget() {
         }
         val sub = when (amp.ampel) {
             Ampel.GRUEN, Ampel.GELB -> "${Format.powerShort(amp.surplusW)} Überschuss"
-            Ampel.ROT -> "${Format.powerShort(amp.surplusW?.let { -it })} Bezug"
+            Ampel.ROT -> Format.ampel(amp, short = true)
             Ampel.GRAU -> "Ampel antippen zum Aktualisieren"
         }
         val headColor = if (st.dark) color else Color(red = color.red * 0.62f, green = color.green * 0.62f, blue = color.blue * 0.62f, alpha = 1f)

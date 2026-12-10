@@ -34,6 +34,27 @@ object Format {
         else -> "0 W"
     }
 
+    /**
+     * Text zur Ampel. Lang: „Überschuss 1,9 kW“, „Bezug 1,2 kW“, „Akku versorgt 1,2 kW“.
+     * Kurz (neben der Pille im 4×3): „1,9 kW übrig“, „1,2 kW Bezug“, „1,2 kW aus Akku“.
+     */
+    fun ampel(a: de.isolarwidget.logic.AmpelState, short: Boolean = false): String {
+        val p = when (a.ampel) {
+            de.isolarwidget.logic.Ampel.GRUEN, de.isolarwidget.logic.Ampel.GELB -> powerShort(a.surplusW)
+            else -> powerShort(a.deficitW)
+        }
+        return when (a.ampel) {
+            de.isolarwidget.logic.Ampel.GRUEN -> if (short) "$p übrig" else "Überschuss $p"
+            de.isolarwidget.logic.Ampel.GELB -> if (short) "$p knapp" else "Knapp $p"
+            de.isolarwidget.logic.Ampel.GRAU -> "nicht aktuell"
+            de.isolarwidget.logic.Ampel.ROT -> when (a.deficit) {
+                de.isolarwidget.logic.Deficit.NETZ -> if (short) "$p Bezug" else "Bezug $p"
+                de.isolarwidget.logic.Deficit.AKKU -> if (short) "$p aus Akku" else "Akku versorgt $p"
+                de.isolarwidget.logic.Deficit.UNBEKANNT -> "kein Überschuss"
+            }
+        }
+    }
+
     /** Kurz mit einer Nachkommastelle: "2,8 kW" bzw. "606 W" (Widget, Hinweise, Kachel). */
     fun powerShort(w: Double?): String = when {
         w == null -> "–"

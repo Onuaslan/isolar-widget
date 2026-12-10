@@ -14,7 +14,17 @@ import kotlin.math.max
 /** Ampel im Widget: wie sehr sich zusätzliche Verbraucher gerade lohnen. */
 enum class Ampel { GRUEN, GELB, ROT, GRAU }
 
-data class AmpelState(val ampel: Ampel, /** Überschuss in W, negativ = Bezug aus Netz/Akku. */ val surplusW: Double?)
+/** Woher das Haus gerade den fehlenden Strom nimmt (nur bei rot sinnvoll). */
+enum class Deficit { NETZ, AKKU, UNBEKANNT }
+
+data class AmpelState(
+    val ampel: Ampel,
+    /** Überschuss in W, negativ = Haus braucht mehr, als PV liefert. */
+    val surplusW: Double?,
+    val deficit: Deficit = Deficit.UNBEKANNT,
+    /** Leistung aus Netz bzw. Akku in W (positiv), passend zu [deficit]. */
+    val deficitW: Double? = null,
+)
 
 object Surplus {
     /** Werte älter als das gelten für die Ampel nicht mehr (grau). */
@@ -42,8 +52,18 @@ object Surplus {
     fun surplusW(v: PvValues?): Double? =
         v?.let { surplusW(it.pvPowerW, it.loadPowerW, it.gridPowerW, it.batteryPowerW?.takeIf { _ -> it.batteryMeasured }) }
 
-    fun ampel(v: PvValues?, greenFromW: Int, updatedMs: Long?, nowMs: Long): AmpelState =
-        ampelFor(surplusW(v), greenFromW, updatedMs, nowMs)
+    fun ampel(v: PvValues?, greenFromW: Int, updatedMs: Long?, nowMs: Long): AmpelState {
+        val a = ampelFor(surplusW(v), greenFromW, updatedMs, nowMs)
+        if (a.ampel != Ampel.ROT || v == null) return a
+        val grid = v.gridPowerW
+        val batt = v.batteryPowerW?.takeIf { v.batteryMeasured }
+        return when {
+            // Netzbezug nur aus echter Netzleistung, nie aus Haus − PV
+            grid != null && grid > GRID_TOLERANCE_W -> a.copy(deficit = Deficit.NETZ, deficitW = grid)
+            batt != null && batt < -GRID_TOLERANCE_W -> a.copy(deficit = Deficit.AKKU, deficitW = -batt)
+            else -> a
+        }
+    }
 
     fun ampelFor(s: Double?, greenFromW: Int, updatedMs: Long?, nowMs: Long): AmpelState {
         if (s == null || updatedMs == null || nowMs - updatedMs > MAX_AGE_MS) return AmpelState(Ampel.GRAU, s)

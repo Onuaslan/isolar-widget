@@ -78,7 +78,7 @@ fun NowCard(snap: PvSnapshot, cfg: Settings, modifier: Modifier = Modifier) {
     val (color, text) = when (amp.ampel) {
         Ampel.GRUEN -> Pv.Green to "Überschuss ${Format.powerShort(amp.surplusW)}"
         Ampel.GELB -> Pv.Yellow to "Knapp ${Format.powerShort(amp.surplusW)}"
-        Ampel.ROT -> Pv.Salmon to "Bezug ${Format.powerShort(amp.surplusW?.let { -it })}"
+        Ampel.ROT -> Pv.Salmon to Format.ampel(amp)
         Ampel.GRAU -> Pv.Sub to "nicht aktuell"
     }
     val saved = SavingsCalc.forDay(LocalDate.now(), v.today(), cfg.tariffs).totalEuro
