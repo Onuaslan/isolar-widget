@@ -33,6 +33,35 @@ object Format {
         else -> "0 W"
     }
 
+    /** Kurz mit einer Nachkommastelle: "2,8 kW" bzw. "606 W" (Widget, Hinweise, Kachel). */
+    fun powerShort(w: Double?): String = when {
+        w == null -> "–"
+        abs(w) >= 1000 -> String.format(Locale.GERMANY, "%.1f kW", w / 1000)
+        else -> String.format(Locale.GERMANY, "%.0f W", w)
+    }
+
+    /** "1,54 €" bzw. "1.127 €" ab 1.000 €. */
+    fun euro(e: Double?): String = when {
+        e == null -> "–"
+        abs(e) >= 1000 -> String.format(Locale.GERMANY, "%,.0f €", e)
+        else -> String.format(Locale.GERMANY, "%.2f €", e)
+    }
+
+    /** kWh mit Tausenderpunkt ab 1.000: "6.842" bzw. "31,6". */
+    fun energy(k: Double?): String = when {
+        k == null -> "–"
+        abs(k) >= 1000 -> String.format(Locale.GERMANY, "%,.0f", k)
+        abs(k) >= 100 -> String.format(Locale.GERMANY, "%.0f", k)
+        else -> String.format(Locale.GERMANY, "%.1f", k)
+    }
+
+    /** "+13 %" / "−4 %". */
+    fun change(p: Double?): String = when {
+        p == null -> ""
+        p >= 0 -> String.format(Locale.GERMANY, "+%.0f %%", p)
+        else -> String.format(Locale.GERMANY, "−%.0f %%", -p)
+    }
+
     fun percent(p: Double?): String = p?.let { String.format(Locale.GERMANY, "%.0f %%", it) } ?: "–"
 
     fun kwh(k: Double?): String = k?.let { String.format(Locale.GERMANY, "%.1f kWh", it) } ?: "–"

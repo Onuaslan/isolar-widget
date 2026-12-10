@@ -16,6 +16,7 @@ import de.isolarwidget.data.auth.TokenManager
 import de.isolarwidget.data.cache.DayCurve
 import de.isolarwidget.data.cache.PvCache
 import de.isolarwidget.data.cache.PvValues
+import de.isolarwidget.data.history.HistoryStore
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -33,6 +34,7 @@ class PvRepository private constructor(context: Context) {
 
     val store = CredentialStore(context)
     val cache = PvCache(context)
+    val history = HistoryStore.get(context)
     private val tokens = TokenManager(store)
 
     val isLoggedIn get() = store.tokens != null
@@ -59,6 +61,7 @@ class PvRepository private constructor(context: Context) {
     }
 
     fun logout() {
+        history.clear()
         store.tokens = null
         store.plantId = null
         store.plantName = null
@@ -78,6 +81,7 @@ class PvRepository private constructor(context: Context) {
     }
 
     fun selectPlant(plant: Plant) {
+        if (store.plantId != plant.id) history.clear()
         store.deviceKey = null
         store.plantId = plant.id
         store.plantName = plant.name
@@ -110,7 +114,7 @@ class PvRepository private constructor(context: Context) {
                 values.copy(gridPowerW = grid, batteryPowerW = batt)
             }
         }
-        val curve = if (result.isSuccess && plantId != null) loadCurve(plantId) else null
+        val curve = if (result.isSuccess && plantId != null) loadCurve(plantId, cache.current().curve) else null
         result.onSuccess { cache.saveSuccess(it, curve) }
             .onFailure { cache.saveFailure(describe(it)) }
         return result
@@ -123,13 +127,18 @@ class PvRepository private constructor(context: Context) {
      * Die API begrenzt evtl. den Zeitraum pro Anfrage, daher in 3-Stunden-Fenstern.
      * Fehler sind nicht fatal: dann bleibt die alte Kurve stehen (Rückgabe null).
      */
-    private suspend fun loadCurve(plantId: String): DayCurve? = runCatching {
+    private suspend fun loadCurve(plantId: String, cached: DayCurve): DayCurve? = runCatching {
         val zone = java.time.ZoneId.systemDefault()
         val now = java.time.LocalDateTime.now(zone)
         val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
-        val pv = arrayOfNulls<Float>(DayCurve.SLOTS)
-        val load = arrayOfNulls<Float>(DayCurve.SLOTS)
-        var start = now.toLocalDate().atStartOfDay()
+        val today = now.toLocalDate()
+        // Im Live-Modus nur den neuen Teil des Tages holen (spart Anfragen): ab dem letzten
+        // bekannten Slot (der noch unvollständig sein kann) statt jedes Mal ab 0 Uhr.
+        val sameDay = cached.date == today.toString()
+        val pv: Array<Float?> = if (sameDay) cached.pv.toTypedArray() else arrayOfNulls(DayCurve.SLOTS)
+        val load: Array<Float?> = if (sameDay) cached.load.toTypedArray() else arrayOfNulls(DayCurve.SLOTS)
+        val lastSlot = if (sameDay) maxOf(pv.indexOfLast { it != null }, load.indexOfLast { it != null }) else -1
+        var start = if (lastSlot > 0) today.atStartOfDay().plusMinutes(lastSlot * 15L) else today.atStartOfDay()
         authed { api, bearer ->
             while (start.isBefore(now)) {
                 val end = minOf(start.plusHours(3), now)
@@ -147,6 +156,61 @@ class PvRepository private constructor(context: Context) {
         }
         DayCurve(now.toLocalDate().toString(), pv.toList(), load.toList())
     }.onFailure { android.util.Log.w("PvRepository", "Kurve nicht geladen", it) }.getOrNull()
+
+    // ---------- Historie (Woche/Monat/Jahr) ----------
+
+    /**
+     * Holt fehlende Tagessummen vergangener Tage nach, neueste zuerst, höchstens [maxDays] pro Aufruf.
+     * Zurück bis zum 1. Januar des Vorjahres (für den Vorjahresvergleich). Ein Tag = eine Anfrage
+     * (Fenster 23:00–23:59, dort stehen die Tageszähler auf ihrem Endstand).
+     * Liefert die API für ältere Tage keine Daten mehr, merkt sich die App die Grenze.
+     */
+    suspend fun backfillHistory(maxDays: Int = 20) {
+        val plantId = store.plantId ?: return
+        val today = java.time.LocalDate.now()
+        val oldest = java.time.LocalDate.of(today.year - 1, 1, 1)
+        val floor = history.floor
+        val missing = generateSequence(today.minusDays(1)) { it.minusDays(1) }
+            .takeWhile { !it.isBefore(oldest) && (floor == null || it.isAfter(floor)) }
+            .filter { !history.has(it) }
+            .take(maxDays).toList()
+        if (missing.isEmpty()) return
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
+        val found = LinkedHashMap<java.time.LocalDate, de.isolarwidget.logic.DayEnergy>()
+        var emptyRun = 0
+        var errorRun = 0
+        try {
+            authed { api, bearer ->
+                for (day in missing) {
+                    val e = try {
+                        val data = api.minuteData(store.credentials.secretKey, bearer, body {
+                            putJsonArray("ps_id_list") { add(JsonPrimitive(plantId)) }
+                            put("points", RealtimeParser.DAY_TOTAL_POINTS.joinToString(",") { "p$it" })
+                            put("start_time_stamp", day.atTime(23, 0).format(fmt))
+                            put("end_time_stamp", day.atTime(23, 59, 59).format(fmt))
+                            put("minute_interval", "15")
+                            put("is_get_point_dict", "0")
+                        }).unwrap().resultData()
+                        errorRun = 0
+                        RealtimeParser.parseDayTotals(data)
+                    } catch (ex: ApiException) {
+                        // Zeitraum zu alt o. Ä.: nach drei Fehlern in Folge hier aufhören
+                        if (++errorRun >= 3) { history.floor = day; break }
+                        continue
+                    }
+                    found[day] = e
+                    emptyRun = if (e.isEmpty) emptyRun + 1 else 0
+                    // 14 leere Tage am Stück: hier fängt die Anlage an (oder die API hat nichts Älteres)
+                    if (emptyRun >= 14) { history.floor = day; break }
+                }
+            }
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            android.util.Log.w("PvRepository", "Historie nicht vollständig geladen", t)
+        } finally {
+            history.put(found)
+        }
+    }
 
     // ---------- Geräteebene (Netzleistung) ----------
 

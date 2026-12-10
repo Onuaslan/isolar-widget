@@ -63,7 +63,7 @@ fun SplashScreen(onDone: () -> Unit) {
             val b = ease(t, 1.45f, 0.5f)
             Text(
                 "by Onuaslan",
-                style = TextStyle(brush = Pv.gradient, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp),
+                style = TextStyle(brush = Pv.logoGradient, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp),
                 modifier = Modifier.graphicsLayer { alpha = b; translationY = 8.dp.toPx() * (1 - b) },
             )
         }

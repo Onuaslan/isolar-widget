@@ -1,0 +1,171 @@
+package de.isolarwidget.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import de.isolarwidget.logic.NotifyConfig
+import de.isolarwidget.logic.NotifyState
+import de.isolarwidget.logic.Tariff
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.time.LocalDate
+
+private val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+
+enum class ThemeMode(val label: String) { HELL("Hell"), DUNKEL("Dunkel"), SYSTEM("Wie System") }
+
+enum class Accent(val label: String) { VERLAUF("WP-Verlauf"), TUERKIS("Türkis"), SONNE("Sonne"), ORANGE("Orange"), BLAULILA("Blau-Lila") }
+
+/** Kleine Zeile oben rechts im 4×2-Widget. */
+enum class InfoLine(val label: String) { QUOTEN("Autarkie & Eigenverbrauch"), ERSPARNIS("Heute gespart"), AUS("Aus") }
+
+data class Settings(
+    val liveMode: Boolean = true,
+    val notify: NotifyConfig = NotifyConfig(),
+    val ampelInWidget: Boolean = true,
+    val ampelGreenW: Int = 1500,
+    val infoLine: InfoLine = InfoLine.QUOTEN,
+    val staleMin: Int = 45,
+    val offlineMin: Int = 180,
+    val theme: ThemeMode = ThemeMode.DUNKEL,
+    val accent: Accent = Accent.VERLAUF,
+    val tariffs: List<Tariff> = listOf(DEFAULT_TARIFF),
+) {
+    companion object {
+        val DEFAULT_TARIFF = Tariff(LocalDate.of(2026, 1, 1), 30.0, 8.1)
+    }
+}
+
+/** Einstellungen der App (nicht geheim, daher normaler DataStore). */
+class AppSettings(context: Context) {
+    private val store = context.applicationContext.settingsStore
+
+    val flow: Flow<Settings> = store.data.map { it.toSettings() }
+
+    suspend fun current(): Settings = flow.first()
+
+    suspend fun update(transform: (Settings) -> Settings) = store.edit { p ->
+        val n = transform(p.toSettings())
+        p[LIVE] = n.liveMode
+        p[N_FULL] = n.notify.full; p[N_FULL_SOC] = n.notify.fullSoc
+        p[N_LOW] = n.notify.low; p[N_LOW_SOC] = n.notify.lowSoc
+        p[N_SURPLUS] = n.notify.surplus; p[N_SURPLUS_W] = n.notify.surplusW; p[N_SURPLUS_MIN] = n.notify.surplusMinutes
+        p[N_QUIET] = n.notify.quietHours
+        p[AMPEL] = n.ampelInWidget; p[AMPEL_GREEN] = n.ampelGreenW
+        p[INFO] = n.infoLine.name
+        p[STALE] = n.staleMin; p[OFFLINE] = n.offlineMin
+        p[THEME] = n.theme.name; p[ACCENT] = n.accent.name
+        p[TARIFFS] = encodeTariffs(n.tariffs)
+    }
+
+    // ---------- Zustand der Hinweise ----------
+
+    suspend fun notifyState(): NotifyState = store.data.first().let { p ->
+        NotifyState(
+            fullDate = p[S_FULL_DATE], fullActive = p[S_FULL_ACTIVE] == true,
+            lowDate = p[S_LOW_DATE], lowActive = p[S_LOW_ACTIVE] == true,
+            surplusDate = p[S_SUR_DATE], surplusActive = p[S_SUR_ACTIVE] == true,
+            surplusSuppressedDate = p[S_SUR_SUPPRESS], surplusSinceMs = p[S_SUR_SINCE],
+        )
+    }
+
+    suspend fun saveNotifyState(s: NotifyState) = store.edit { p ->
+        p.put(S_FULL_DATE, s.fullDate); p[S_FULL_ACTIVE] = s.fullActive
+        p.put(S_LOW_DATE, s.lowDate); p[S_LOW_ACTIVE] = s.lowActive
+        p.put(S_SUR_DATE, s.surplusDate); p[S_SUR_ACTIVE] = s.surplusActive
+        p.put(S_SUR_SUPPRESS, s.surplusSuppressedDate)
+        if (s.surplusSinceMs == null) p.remove(S_SUR_SINCE) else p[S_SUR_SINCE] = s.surplusSinceMs
+    }
+
+    /** „Heute nicht mehr“ oder Wegwischen beim Überschuss-Hinweis. */
+    suspend fun suppressSurplusToday() = store.edit {
+        it[S_SUR_SUPPRESS] = LocalDate.now().toString(); it[S_SUR_ACTIVE] = false
+    }
+
+    suspend fun markDismissed(kind: String) = store.edit {
+        when (kind) {
+            "full" -> it[S_FULL_ACTIVE] = false
+            "low" -> it[S_LOW_ACTIVE] = false
+            "surplus" -> it[S_SUR_ACTIVE] = false
+        }
+    }
+
+    private fun MutablePreferences.put(key: Preferences.Key<String>, v: String?) {
+        if (v == null) remove(key) else this[key] = v
+    }
+
+    private fun Preferences.toSettings(): Settings {
+        val d = Settings()
+        return Settings(
+            liveMode = this[LIVE] ?: d.liveMode,
+            notify = NotifyConfig(
+                full = this[N_FULL] ?: d.notify.full, fullSoc = this[N_FULL_SOC] ?: d.notify.fullSoc,
+                low = this[N_LOW] ?: d.notify.low, lowSoc = this[N_LOW_SOC] ?: d.notify.lowSoc,
+                surplus = this[N_SURPLUS] ?: d.notify.surplus, surplusW = this[N_SURPLUS_W] ?: d.notify.surplusW,
+                surplusMinutes = this[N_SURPLUS_MIN] ?: d.notify.surplusMinutes,
+                quietHours = this[N_QUIET] ?: d.notify.quietHours,
+            ),
+            ampelInWidget = this[AMPEL] ?: d.ampelInWidget,
+            ampelGreenW = this[AMPEL_GREEN] ?: d.ampelGreenW,
+            infoLine = this[INFO]?.let { n -> InfoLine.entries.firstOrNull { it.name == n } } ?: d.infoLine,
+            staleMin = this[STALE] ?: d.staleMin,
+            offlineMin = this[OFFLINE] ?: d.offlineMin,
+            theme = this[THEME]?.let { n -> ThemeMode.entries.firstOrNull { it.name == n } } ?: d.theme,
+            accent = this[ACCENT]?.let { n -> Accent.entries.firstOrNull { it.name == n } } ?: d.accent,
+            tariffs = this[TARIFFS]?.let(::decodeTariffs)?.takeIf { it.isNotEmpty() } ?: d.tariffs,
+        )
+    }
+
+    companion object {
+        @Volatile private var instance: AppSettings? = null
+        fun get(context: Context): AppSettings = instance ?: synchronized(this) {
+            instance ?: AppSettings(context).also { instance = it }
+        }
+
+        /** "2026-01-01;30.0;8.1|2027-01-01;32.5;7.9" */
+        fun encodeTariffs(list: List<Tariff>) =
+            list.sortedBy { it.validFrom }.joinToString("|") { "${it.validFrom};${it.priceCt};${it.feedInCt}" }
+
+        fun decodeTariffs(s: String): List<Tariff> = s.split("|").mapNotNull { part ->
+            val f = part.split(";")
+            if (f.size != 3) return@mapNotNull null
+            val date = runCatching { LocalDate.parse(f[0]) }.getOrNull() ?: return@mapNotNull null
+            Tariff(date, f[1].toDoubleOrNull() ?: return@mapNotNull null, f[2].toDoubleOrNull() ?: return@mapNotNull null)
+        }
+
+        private val LIVE = booleanPreferencesKey("live_mode")
+        private val N_FULL = booleanPreferencesKey("n_full")
+        private val N_FULL_SOC = intPreferencesKey("n_full_soc")
+        private val N_LOW = booleanPreferencesKey("n_low")
+        private val N_LOW_SOC = intPreferencesKey("n_low_soc")
+        private val N_SURPLUS = booleanPreferencesKey("n_surplus")
+        private val N_SURPLUS_W = intPreferencesKey("n_surplus_w")
+        private val N_SURPLUS_MIN = intPreferencesKey("n_surplus_min")
+        private val N_QUIET = booleanPreferencesKey("n_quiet")
+        private val AMPEL = booleanPreferencesKey("ampel_widget")
+        private val AMPEL_GREEN = intPreferencesKey("ampel_green_w")
+        private val INFO = stringPreferencesKey("info_line")
+        private val STALE = intPreferencesKey("stale_min")
+        private val OFFLINE = intPreferencesKey("offline_min")
+        private val THEME = stringPreferencesKey("theme")
+        private val ACCENT = stringPreferencesKey("accent")
+        private val TARIFFS = stringPreferencesKey("tariffs")
+
+        private val S_FULL_DATE = stringPreferencesKey("s_full_date")
+        private val S_FULL_ACTIVE = booleanPreferencesKey("s_full_active")
+        private val S_LOW_DATE = stringPreferencesKey("s_low_date")
+        private val S_LOW_ACTIVE = booleanPreferencesKey("s_low_active")
+        private val S_SUR_DATE = stringPreferencesKey("s_sur_date")
+        private val S_SUR_ACTIVE = booleanPreferencesKey("s_sur_active")
+        private val S_SUR_SUPPRESS = stringPreferencesKey("s_sur_suppress")
+        private val S_SUR_SINCE = longPreferencesKey("s_sur_since")
+    }
+}
