@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -12,6 +13,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import de.isolarwidget.logic.NotifyConfig
 import de.isolarwidget.logic.NotifyState
+import de.isolarwidget.logic.Strictness
 import de.isolarwidget.logic.Tariff
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -27,6 +29,28 @@ enum class Accent(val label: String) { VERLAUF("WP-Verlauf"), TUERKIS("Türkis")
 /** Kleine Zeile oben rechts im 4×2-Widget. */
 enum class InfoLine(val label: String) { QUOTEN("Autarkie & Eigenverbrauch"), ERSPARNIS("Heute gespart"), AUS("Aus") }
 
+/** Dachausrichtung; Open-Meteo-Azimut: 0 = Süd, −90 = Ost, 90 = West. Ost/West rechnet beide Seiten. */
+enum class Roof(val label: String, val azimuths: List<Int>) {
+    OST("Ost", listOf(-90)), SUEDOST("Südost", listOf(-45)), SUED("Süd", listOf(0)),
+    SUEDWEST("Südwest", listOf(45)), WEST("West", listOf(90)), OSTWEST("Ost/West", listOf(-90, 90)),
+}
+
+/** Sonnen-Prognose: Standort nur gerundet (2 Nachkommastellen), Dach optional. */
+data class ForecastConfig(
+    val enabled: Boolean = true,
+    val lat: Double? = null,
+    val lon: Double? = null,
+    val roof: Roof = Roof.SUED,
+    val tilt: Int = 30,
+    /** „Weiß ich nicht – automatisch lernen“: rechnet mit Süd 30°, der gelernte Anlagenfaktor gleicht aus. */
+    val autoLearn: Boolean = true,
+    val strictness: Strictness = Strictness.NORMAL,
+) {
+    val hasLocation get() = lat != null && lon != null
+    val effectiveRoof get() = if (autoLearn) Roof.SUED else roof
+    val effectiveTilt get() = if (autoLearn) 30 else tilt
+}
+
 data class Settings(
     val liveMode: Boolean = true,
     val notify: NotifyConfig = NotifyConfig(),
@@ -38,6 +62,7 @@ data class Settings(
     val theme: ThemeMode = ThemeMode.DUNKEL,
     val accent: Accent = Accent.VERLAUF,
     val tariffs: List<Tariff> = listOf(DEFAULT_TARIFF),
+    val forecast: ForecastConfig = ForecastConfig(),
 ) {
     companion object {
         val DEFAULT_TARIFF = Tariff(LocalDate.of(2026, 1, 1), 30.0, 8.1)
@@ -64,6 +89,11 @@ class AppSettings(context: Context) {
         p[STALE] = n.staleMin; p[OFFLINE] = n.offlineMin
         p[THEME] = n.theme.name; p[ACCENT] = n.accent.name
         p[TARIFFS] = encodeTariffs(n.tariffs)
+        val f = n.forecast
+        p[F_ON] = f.enabled
+        if (f.lat == null || f.lon == null) { p.remove(F_LAT); p.remove(F_LON) }
+        else { p[F_LAT] = SunRound.r(f.lat); p[F_LON] = SunRound.r(f.lon) }
+        p[F_ROOF] = f.roof.name; p[F_TILT] = f.tilt; p[F_AUTO] = f.autoLearn; p[F_STRICT] = f.strictness.name
     }
 
     // ---------- Zustand der Hinweise ----------
@@ -121,6 +151,14 @@ class AppSettings(context: Context) {
             theme = this[THEME]?.let { n -> ThemeMode.entries.firstOrNull { it.name == n } } ?: d.theme,
             accent = this[ACCENT]?.let { n -> Accent.entries.firstOrNull { it.name == n } } ?: d.accent,
             tariffs = this[TARIFFS]?.let(::decodeTariffs)?.takeIf { it.isNotEmpty() } ?: d.tariffs,
+            forecast = ForecastConfig(
+                enabled = this[F_ON] ?: d.forecast.enabled,
+                lat = this[F_LAT], lon = this[F_LON],
+                roof = this[F_ROOF]?.let { n -> Roof.entries.firstOrNull { it.name == n } } ?: d.forecast.roof,
+                tilt = this[F_TILT] ?: d.forecast.tilt,
+                autoLearn = this[F_AUTO] ?: d.forecast.autoLearn,
+                strictness = this[F_STRICT]?.let { n -> Strictness.entries.firstOrNull { it.name == n } } ?: d.forecast.strictness,
+            ),
         )
     }
 
@@ -158,6 +196,13 @@ class AppSettings(context: Context) {
         private val THEME = stringPreferencesKey("theme")
         private val ACCENT = stringPreferencesKey("accent")
         private val TARIFFS = stringPreferencesKey("tariffs")
+        private val F_ON = booleanPreferencesKey("f_on")
+        private val F_LAT = doublePreferencesKey("f_lat")
+        private val F_LON = doublePreferencesKey("f_lon")
+        private val F_ROOF = stringPreferencesKey("f_roof")
+        private val F_TILT = intPreferencesKey("f_tilt")
+        private val F_AUTO = booleanPreferencesKey("f_auto")
+        private val F_STRICT = stringPreferencesKey("f_strict")
 
         private val S_FULL_DATE = stringPreferencesKey("s_full_date")
         private val S_FULL_ACTIVE = booleanPreferencesKey("s_full_active")
@@ -169,3 +214,6 @@ class AppSettings(context: Context) {
         private val S_SUR_SINCE = longPreferencesKey("s_sur_since")
     }
 }
+
+/** Standort nie genauer als 2 Nachkommastellen (≈ 1 km) speichern. */
+private object SunRound { fun r(v: Double) = de.isolarwidget.logic.SunForecast.round2(v) }

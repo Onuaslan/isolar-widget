@@ -61,12 +61,12 @@ object Notifier {
         val title = if (v == null) "Noch keine Daten" else listOf(
             "PV ${Format.powerShort(v.pvPowerW)}", "Haus ${Format.powerShort(v.loadPowerW)}", "Akku ${Format.percent(v.batterySocPct)}",
         ).joinToString(" · ")
-        val amp = Surplus.ampel(v?.pvPowerW, v?.loadPowerW, settings.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
+        val amp = Surplus.ampel(v, settings.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
         return NotificationCompat.Builder(context, CH_LIVE)
             .setSmallIcon(R.drawable.ic_stat_sun)
             .setColor(ACCENT)
             .setContentTitle(title)
-            .setContentText(ampelText(amp.ampel, amp.surplusW))
+            .setContentText(ampelText(amp))
             .setSubText("Stand ${Format.time(s.lastUpdatedEpochMs)}")
             .setShowWhen(false)
             .setOngoing(true)
@@ -79,12 +79,9 @@ object Notifier {
             .build()
     }
 
-    fun ampelText(a: Ampel, surplusW: Double?): String = when (a) {
-        Ampel.GRUEN -> "🟢 Überschuss ${Format.powerShort(surplusW)}"
-        Ampel.GELB -> "🟡 Knapp ${Format.powerShort(surplusW)}"
-        Ampel.ROT -> "🔴 Bezug ${Format.powerShort(surplusW?.let { -it })}"
-        Ampel.GRAU -> "⚪ Werte nicht aktuell"
-    }
+    fun ampelText(a: de.isolarwidget.logic.AmpelState): String = when (a.ampel) {
+        Ampel.GRUEN -> "🟢 "; Ampel.GELB -> "🟡 "; Ampel.ROT -> "🔴 "; Ampel.GRAU -> "⚪ "
+    } + if (a.ampel == Ampel.GRAU) "Werte nicht aktuell" else Format.ampel(a)
 
     fun showLive(context: Context, s: PvSnapshot, settings: Settings) {
         if (!canPost(context) || !LiveService.running) return

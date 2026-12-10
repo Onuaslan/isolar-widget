@@ -20,6 +20,9 @@ import de.isolarwidget.data.cache.PvSnapshot
 import de.isolarwidget.data.cache.PvValues
 import de.isolarwidget.data.cache.SyncStatus
 import de.isolarwidget.settings.Settings
+import de.isolarwidget.data.forecast.SunOutlook
+import de.isolarwidget.logic.DayForecast
+import de.isolarwidget.logic.SunLevel
 import de.isolarwidget.settings.ThemeMode
 import de.isolarwidget.ui.widget.CacheWidget
 import de.isolarwidget.ui.widget.NowWidget
@@ -57,27 +60,32 @@ class WidgetLayoutPreviewTest {
         ),
     )
 
-    private class Fixed(val w: CacheWidget, val s: PvSnapshot, val cfg: Settings) : GlanceAppWidget() {
+    private class Fixed(val w: CacheWidget, val s: PvSnapshot, val cfg: Settings, val o: SunOutlook = SunOutlook.EMPTY) : GlanceAppWidget() {
         override val sizeMode = SizeMode.Single
         override suspend fun provideGlance(context: android.content.Context, id: GlanceId) {
-            provideContent { w.Content(s, cfg) }
+            provideContent { w.Content(s, cfg, o) }
         }
     }
+
+    /** Heute und morgen gleiche Stufe, damit die Vorschau unabhängig von der Uhrzeit des Builds passt. */
+    private fun outlook(l: SunLevel) = SunOutlook(
+        (0L..2L).map { DayForecast(LocalDate.now().plusDays(it), 2.0, 9.0, l) }, 4.5, System.currentTimeMillis(),
+    )
 
     /** Fehler landen als Text neben den Bildern, damit man sie im Branch "previews" sieht. */
     private fun render(
         name: String, widget: CacheWidget, stage: DpSize, real: DpSize,
-        s: PvSnapshot = snap, cfg: Settings = Settings(),
+        s: PvSnapshot = snap, cfg: Settings = Settings(), o: SunOutlook = SunOutlook.EMPTY,
     ) {
         try {
-            doRender(name, widget, stage, real, s, cfg)
+            doRender(name, widget, stage, real, s, cfg, o)
         } catch (t: Throwable) {
             File(out, name.replace(".png", "_fehler.txt")).writeText(t.stackTraceToString())
             throw t
         }
     }
 
-    private fun doRender(name: String, widget: CacheWidget, stage: DpSize, real: DpSize, s: PvSnapshot, cfg: Settings) = runBlocking {
+    private fun doRender(name: String, widget: CacheWidget, stage: DpSize, real: DpSize, s: PvSnapshot, cfg: Settings, o: SunOutlook) = runBlocking {
         val ctx = RuntimeEnvironment.getApplication()
         val opts = Bundle().apply {
             putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, real.width.value.toInt())
@@ -85,7 +93,7 @@ class WidgetLayoutPreviewTest {
             putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, real.height.value.toInt())
             putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, real.height.value.toInt())
         }
-        val rv = Fixed(widget, s, cfg).compose(ctx, options = opts, size = stage)
+        val rv = Fixed(widget, s, cfg, o).compose(ctx, options = opts, size = stage)
         val d = ctx.resources.displayMetrics.density
         val wPx = (real.width.value * d).toInt(); val hPx = (real.height.value * d).toInt()
         val parent = FrameLayout(ctx)
@@ -113,4 +121,23 @@ class WidgetLayoutPreviewTest {
     @Test fun smallOffline() = render("widget_small_offline.png", SmallWidget(), DpSize(110.dp, 172.dp), DpSize(170.dp, 187.dp), aged(200))
     @Test fun wideLight() = render("widget_wide_hell.png", WideWidget(), DpSize(250.dp, 162.dp), DpSize(345.dp, 187.dp), cfg = Settings(theme = ThemeMode.HELL))
     @Test fun nowLight() = render("widget_now_hell.png", NowWidget(), DpSize(110.dp, 172.dp), DpSize(170.dp, 187.dp), cfg = Settings(theme = ThemeMode.HELL))
+
+    // ---- 4×3 mit Sonnen-Prognose ----
+    @Test fun tallGood() = render("widget_wide_4x3_gut.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(345.dp, 280.dp), o = outlook(SunLevel.GUT))
+    @Test fun tallMid() = render("widget_wide_4x3_mittel.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(345.dp, 280.dp), o = outlook(SunLevel.MITTEL))
+    @Test fun tallLow() = render("widget_wide_4x3_wenig.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(345.dp, 280.dp), o = outlook(SunLevel.WENIG))
+    @Test fun tallNoForecast() = render("widget_wide_4x3_ohne_prognose.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(345.dp, 280.dp))
+    @Test fun tallLight() = render("widget_wide_4x3_hell.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(345.dp, 280.dp), cfg = Settings(theme = ThemeMode.HELL), o = outlook(SunLevel.GUT))
+
+    // ---- wie auf dem Honor: große Systemschrift, schmaleres Widget ----
+    private fun honor(block: () -> Unit) {
+        RuntimeEnvironment.setFontScale(1.15f)
+        try { block() } finally { RuntimeEnvironment.setFontScale(1f) }
+    }
+    private val honorSnap get() = snap.copy(values = snap.values!!.copy(consumptionTodayKwh = 15.2, dailyYieldKwh = 3.0, pvPowerW = 2600.0, loadPowerW = 800.0))
+
+    @Test fun honorSmall() = honor { render("widget_small_honor.png", SmallWidget(), DpSize(110.dp, 172.dp), DpSize(150.dp, 180.dp), honorSnap) }
+    @Test fun honorTallGood() = honor { render("widget_wide_4x3_honor_gut.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(310.dp, 255.dp), honorSnap, o = outlook(SunLevel.GUT)) }
+    @Test fun honorTallLow() = honor { render("widget_wide_4x3_honor_wenig.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(310.dp, 255.dp), honorSnap, o = outlook(SunLevel.WENIG)) }
+    @Test fun honorTallNone() = honor { render("widget_wide_4x3_honor_ohne.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(310.dp, 255.dp), honorSnap) }
 }

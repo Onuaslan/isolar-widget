@@ -79,6 +79,54 @@ object WidgetGraphics {
         return bmp
     }
 
+    /** Liegende Ampel (Pille mit drei Punkten) wie in der Vorschau: [lit] 0 = rot (links), 1 = gelb, 2 = grün, -1 = aus. */
+    fun trafficLightRow(lit: Int, widthPx: Int, heightPx: Int, housing: Int): Bitmap {
+        val w = widthPx.coerceAtLeast(20); val h = heightPx.coerceAtLeast(8)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), h / 2f, h / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = housing })
+        val colors = intArrayOf(0xFFF07F4F.toInt(), 0xFFF4C95D.toInt(), 0xFF4FD27A.toInt())
+        val off = 0xFF3A4446.toInt()
+        val r = h * 0.3f
+        for (i in 0..2) {
+            val cx = w * (i + 1) / 4f
+            val on = i == lit
+            c.drawCircle(cx, h / 2f, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (on) colors[i] else off })
+        }
+        return bmp
+    }
+
+    /** Wettersymbol der Tagesprognose: 2 = Sonne, 1 = Sonne mit Wolke, 0 = Wolke. */
+    fun weather(level: Int, sizePx: Int, color: Int, cloud: Int = 0xFFD3DADC.toInt()): Bitmap {
+        val s = sizePx.coerceAtLeast(12)
+        val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        fun sun(cx: Float, cy: Float, r: Float) {
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+            c.drawCircle(cx, cy, r, p)
+            val ray = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = color; strokeWidth = r * 0.38f; strokeCap = Paint.Cap.ROUND; style = Paint.Style.STROKE
+            }
+            for (i in 0 until 8) {
+                val a = Math.toRadians(i * 45.0)
+                val cos = Math.cos(a).toFloat(); val sin = Math.sin(a).toFloat()
+                c.drawLine(cx + cos * r * 1.55f, cy + sin * r * 1.55f, cx + cos * r * 2.15f, cy + sin * r * 2.15f, ray)
+            }
+        }
+        fun cloudAt(x: Float, y: Float, w: Float) {
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = cloud }
+            c.drawCircle(x + w * 0.32f, y - w * 0.05f, w * 0.22f, p)
+            c.drawCircle(x + w * 0.58f, y - w * 0.14f, w * 0.27f, p)
+            c.drawRoundRect(RectF(x + w * 0.08f, y - w * 0.1f, x + w * 0.92f, y + w * 0.2f), w * 0.15f, w * 0.15f, p)
+        }
+        when (level) {
+            2 -> sun(s / 2f, s / 2f, s * 0.2f)
+            1 -> { sun(s * 0.38f, s * 0.36f, s * 0.15f); cloudAt(s * 0.15f, s * 0.7f, s * 0.8f) }
+            else -> cloudAt(s * 0.05f, s * 0.6f, s * 0.9f)
+        }
+        return bmp
+    }
+
     /** Kreispfeil zum Aktualisieren (ca. 300° Bogen mit Pfeilspitze). */
     fun refresh(sizePx: Int, color: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)

@@ -51,7 +51,7 @@ class PvTileService : TileService() {
         val s = PvRepository.get(this).cache.current()
         val green = AppSettings.get(this).current().ampelGreenW
         val v = s.values
-        val amp = Surplus.ampel(v?.pvPowerW, v?.loadPowerW, green, s.lastUpdatedEpochMs, System.currentTimeMillis())
+        val amp = Surplus.ampel(v, green, s.lastUpdatedEpochMs, System.currentTimeMillis())
         tile.icon = Icon.createWithResource(this, R.drawable.ic_stat_sun)
         tile.label = if (v == null) "PV Control" else "PV ${Format.powerShort(v.pvPowerW)}"
         subtitleCompat(tile, if (v == null) "keine Daten" else "Akku ${Format.percent(v.batterySocPct)}")

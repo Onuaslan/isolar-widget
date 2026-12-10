@@ -19,6 +19,8 @@ data class PvValues(
     val feedInTodayKwh: Double? = null,
     val batteryChargeTodayKwh: Double? = null,
     val batteryDischargeTodayKwh: Double? = null,
+    /** true = Batterieleistung aus Gerätedaten gemessen, false = nur aus PV/Netz/Haus zurückgerechnet. */
+    val batteryMeasured: Boolean = true,
 )
 
 /**
