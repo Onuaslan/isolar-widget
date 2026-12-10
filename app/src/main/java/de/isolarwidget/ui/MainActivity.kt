@@ -133,6 +133,15 @@ class MainActivity : ComponentActivity() {
         val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) vm.onForeground()
         }
+        val outlook by vm.outlook.collectAsStateWithLifecycle()
+        val locationMessage by vm.locationMessage.collectAsStateWithLifecycle()
+        val locationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) vm.usePhoneLocation() else vm.locationDenied()
+        }
+        val usePhoneLocation = {
+            if (de.isolarwidget.data.forecast.PhoneLocation.hasPermission(this@MainActivity)) vm.usePhoneLocation()
+            else locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
         var asked by rememberSaveable { mutableStateOf(false) }
         LaunchedEffect(ui.selectedPlantName) {
             if (!asked && ui.selectedPlantName != null && Build.VERSION.SDK_INT >= 33 && !Notifier.canPost(this@MainActivity)) {
@@ -158,6 +167,7 @@ class MainActivity : ComponentActivity() {
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             HeroCard(snap, onRefresh = { vm.syncNow() })
+                            SunForecastCard(outlook, cfg, snap.values?.dailyYieldKwh, onSetup = { showSettings = true })
                             DayTiles(snap.values)
                             NowCard(snap, cfg)
                             WeekMiniCard(history, snap.values)
@@ -173,6 +183,7 @@ class MainActivity : ComponentActivity() {
                     }
                 } else {
                     HeroCard(snap, onRefresh = { vm.syncNow() })
+                    SunForecastCard(outlook, cfg, snap.values?.dailyYieldKwh, onSetup = { showSettings = true })
                     DayTiles(snap.values)
                     DayCurveCard(snap)
                     YieldsCard(history, snap.values)
@@ -200,6 +211,7 @@ class MainActivity : ComponentActivity() {
                             }
                             LiveCard(cfg, { t -> askPermission(); update(t) }, ::openAppSettings)
                             NotificationsCard(cfg) { t -> askPermission(); update(t) }
+                            ForecastSettingsCard(cfg, update, usePhoneLocation, locationMessage)
                             PricesCard(cfg, update)
                             AppearanceCard(cfg, update)
                         }

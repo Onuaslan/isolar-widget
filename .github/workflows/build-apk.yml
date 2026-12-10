@@ -27,7 +27,7 @@ jobs:
           gradle-version: "8.11.1"
 
       - name: Unit-Tests
-        run: gradle :app:testDebugUnitTest --no-daemon --tests 'de.isolarwidget.RealtimeParserTest' --tests 'de.isolarwidget.LogicTest'
+        run: gradle :app:testDebugUnitTest --no-daemon --tests 'de.isolarwidget.RealtimeParserTest' --tests 'de.isolarwidget.LogicTest' --tests 'de.isolarwidget.SunForecastTest'
 
       # Grafik-Vorschau (Robolectric lädt dafür Android-Jars nach) – darf den APK-Build nicht blockieren
       - name: Grafik-Vorschau rendern

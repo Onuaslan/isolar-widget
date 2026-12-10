@@ -2,6 +2,7 @@ package de.isolarwidget.worker
 
 import android.content.Context
 import de.isolarwidget.data.PvRepository
+import de.isolarwidget.data.forecast.ForecastRepository
 import de.isolarwidget.live.LiveService
 import de.isolarwidget.live.Notifier
 import de.isolarwidget.live.PvTileService
@@ -51,6 +52,14 @@ object SyncRunner {
             settings.saveNotifyState(state)
             Notifier.apply(app, actions)
             repo.backfillHistory()
+        }
+        // Sonnen-Prognose höchstens alle 3 h; Fehler (offline) ändern nichts am Rest
+        val fc = settings.current().forecast
+        if (fc.enabled && fc.hasLocation) {
+            val f = ForecastRepository.get(app)
+            val before = f.fetchedAtMs()
+            f.refreshIfDue(fc)
+            if (f.fetchedAtMs() != before) Widgets.updateAll(app)
         }
     }
 }

@@ -70,6 +70,12 @@ import de.isolarwidget.ui.MainActivity
 import de.isolarwidget.live.LiveService
 import de.isolarwidget.worker.SyncScheduler
 import java.time.LocalDate
+import java.time.LocalDateTime
+import de.isolarwidget.data.forecast.ForecastRepository
+import de.isolarwidget.data.forecast.SunOutlook
+import de.isolarwidget.logic.SunForecast
+import de.isolarwidget.logic.SunLevel
+import kotlinx.coroutines.flow.map
 
 /** Aktualisiert alle Widget-Typen (nach Sync, Refresh, Einstellungen). */
 object Widgets {
@@ -83,6 +89,7 @@ object Widgets {
 /** Farben und Einstellungen für das aktuelle Rendern (Dunkel/Hell, Akzent, Ampel, Grenzen). */
 private val LocalStyle = androidx.compose.runtime.staticCompositionLocalOf<WidgetStyle> { error("kein Stil") }
 private val LocalCfg = androidx.compose.runtime.staticCompositionLocalOf { Settings() }
+private val LocalOutlook = androidx.compose.runtime.staticCompositionLocalOf { SunOutlook.EMPTY }
 
 /** Basis: liest ausschließlich den lokalen Cache – kein Netzwerk beim Rendern. */
 abstract class CacheWidget : GlanceAppWidget() {
@@ -94,18 +101,23 @@ abstract class CacheWidget : GlanceAppWidget() {
         val cache = PvCache(context)
         val settings = AppSettings.get(context)
         val initialCfg = settings.current()
+        val forecast = ForecastRepository.get(context)
+        val outlookFlow = forecast.outlookFlow(settings.flow.map { it.forecast })
         provideContent {
             val snap by cache.snapshot.collectAsState(initial = PvSnapshot.EMPTY)
             val cfg by settings.flow.collectAsState(initial = initialCfg)
-            Content(snap, cfg)
+            val outlook by outlookFlow.collectAsState(initial = SunOutlook.EMPTY)
+            Content(snap, cfg, outlook)
         }
     }
 
     /** Rendert mit Stil aus den Einstellungen (Dunkel/Hell, Akzentfarbe). */
     @Composable
-    fun Content(s: PvSnapshot, cfg: Settings = Settings()) {
+    fun Content(s: PvSnapshot, cfg: Settings = Settings(), outlook: SunOutlook = SunOutlook.EMPTY) {
         val style = WidgetStyle.of(LocalContext.current, cfg)
-        androidx.compose.runtime.CompositionLocalProvider(LocalStyle provides style, LocalCfg provides cfg) { Body(s) }
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalStyle provides style, LocalCfg provides cfg, LocalOutlook provides outlook,
+        ) { Body(s) }
     }
 
     @Composable
@@ -134,12 +146,16 @@ class SmallWidget : CacheWidget() {
 
 /** „Mein Zuhause“ 4×2: je eine Mini-Kurve über Tagesertrag (orange) und Tagesverbrauch (türkis). */
 class WideWidget : CacheWidget() {
-    override val breakpoints = setOf(DpSize(250.dp, 40.dp), DpSize(250.dp, WIDE_NO_CURVE), DpSize(250.dp, WIDE_FULL))
+    override val breakpoints = setOf(
+        DpSize(250.dp, 40.dp), DpSize(250.dp, WIDE_NO_CURVE), DpSize(250.dp, WIDE_FULL), DpSize(250.dp, WIDE_TALL),
+    )
 
     @Composable
     override fun Body(s: PvSnapshot) {
         val st = LocalStyle.current
         val h = LocalSize.current.height
+        // 4×3: Ampel, Tages-Empfehlung und Kreise wandern in die freie Mitte (oben fallen Pille und Zeile weg)
+        val tall = h >= WIDE_TALL
         val c = h < WIDE_FULL
         val showCurve = h >= WIDE_NO_CURVE
         val colW = (realWidth() - 36.dp - 20.dp) / 2
@@ -151,8 +167,12 @@ class WideWidget : CacheWidget() {
         val valueSize = if (c) 18.sp else 22.sp
         val curve = s.todayCurve()
         Card(c, tight = !showCurve) {
-            Header(s, c, extras = true)
+            Header(s, c, extras = !tall)
             Spacer(GlanceModifier.defaultWeight())
+            if (tall) {
+                MiddleBlock(s)
+                Spacer(GlanceModifier.defaultWeight())
+            }
             Row(GlanceModifier.fillMaxWidth()) {
                 Column(GlanceModifier.defaultWeight()) {
                     if (showCurve) {
@@ -178,6 +198,89 @@ class WideWidget : CacheWidget() {
     }
 }
 
+// ---------------- Mittelteil im 4×3 ----------------
+
+private val SUN_GOOD = Color(0xFF7FE0B4)
+
+/** Farbe der Tagesstufe; im hellen Design abgedunkelt. */
+@Composable
+private fun levelColor(l: SunLevel): Color {
+    val c = when (l) { SunLevel.GUT -> SUN_GOOD; SunLevel.MITTEL -> YELLOW; SunLevel.WENIG -> GRAY }
+    return if (LocalStyle.current.dark) c else Color(red = c.red * 0.62f, green = c.green * 0.62f, blue = c.blue * 0.62f, alpha = 1f)
+}
+
+/**
+ * Links: liegende Ampel mit dem Überschuss von jetzt, darunter die Empfehlung für den ganzen Tag
+ * („Heute lohnt sich Waschen“, ab 15 Uhr für morgen). Rechts Autarkie und Eigenverbrauch als Kreise.
+ * Ohne Prognose (kein Standort) steht statt der Empfehlung die Ampel-Aussage in groß.
+ */
+@Composable
+private fun MiddleBlock(s: PvSnapshot) {
+    val st = LocalStyle.current
+    val cfg = LocalCfg.current
+    val density = LocalContext.current.resources.displayMetrics.density
+    val v = s.values
+    val amp = Surplus.ampel(v?.pvPowerW, v?.loadPowerW, cfg.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
+    val (ampColor, ampText) = ampelLabel(amp.ampel, amp.surplusW)
+    val lit = when (amp.ampel) { Ampel.ROT -> 0; Ampel.GELB -> 1; Ampel.GRUEN -> 2; Ampel.GRAU -> -1 }
+    val rec = SunForecast.recommend(LocalOutlook.current.days, LocalDateTime.now())
+    val ring = (realHeight() - WIDE_FULL - 22.dp).coerceIn(40.dp, 62.dp)
+    Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(GlanceModifier.defaultWeight()) {
+            if (cfg.ampelInWidget || rec == null) Row(verticalAlignment = Alignment.CenterVertically) {
+                Image(
+                    provider = ImageProvider(WidgetGraphics.trafficLightRow(lit, (40 * density).toInt(), (14 * density).toInt(), st.housing)),
+                    contentDescription = "Ampel: $ampText, tippen zum Aktualisieren",
+                    modifier = GlanceModifier.size(40.dp, 14.dp).clickable(actionRunCallback<RefreshAction>()),
+                )
+                Text("  $ampText", style = TextStyle(color = st.label, fontSize = 10.sp), maxLines = 1)
+            }
+            if (rec != null) {
+                val col = levelColor(rec.level)
+                Spacer(GlanceModifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(
+                        provider = ImageProvider(WidgetGraphics.weather(rec.level.ordinal, (30 * density).toInt(), col.toArgbInt())),
+                        contentDescription = null, modifier = GlanceModifier.size(30.dp),
+                    )
+                    Spacer(GlanceModifier.width(8.dp))
+                    Column {
+                        Text(rec.headline, style = TextStyle(color = ColorProvider(col), fontSize = 14.sp, fontWeight = FontWeight.Bold), maxLines = 2)
+                        Text(rec.sub, style = TextStyle(color = st.label, fontSize = 9.sp), maxLines = 2)
+                    }
+                }
+            } else {
+                val headline = when (amp.ampel) {
+                    Ampel.GRUEN -> "Strom übrig"; Ampel.GELB -> "Wenig übrig"; Ampel.ROT -> "Kein Überschuss"; Ampel.GRAU -> "Nicht aktuell"
+                }
+                val headColor = if (st.dark) ampColor else Color(red = ampColor.red * 0.62f, green = ampColor.green * 0.62f, blue = ampColor.blue * 0.62f, alpha = 1f)
+                Spacer(GlanceModifier.height(4.dp))
+                Text(headline, style = TextStyle(color = ColorProvider(headColor), fontSize = 15.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+            }
+        }
+        Spacer(GlanceModifier.width(8.dp))
+        QuotaRing(Quotas.autarky(v?.consumptionTodayKwh, v?.gridBuyTodayKwh), "Autarkie", ring, density)
+        Spacer(GlanceModifier.width(10.dp))
+        QuotaRing(Quotas.selfConsumption(v?.dailyYieldKwh, v?.feedInTodayKwh), "Eigenverbr.", ring, density)
+    }
+}
+
+private fun Color.toArgbInt(): Int =
+    android.graphics.Color.argb((alpha * 255).toInt(), (red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt())
+
+@Composable
+private fun QuotaRing(pct: Double?, label: String, size: Dp, density: Float) {
+    val st = LocalStyle.current
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Image(
+            provider = ImageProvider(WidgetGraphics.ring(pct, (size.value * density).toInt(), st.accent, st.ringTrack, st.ringText)),
+            contentDescription = "$label ${Format.percent(pct)}",
+            modifier = GlanceModifier.size(size),
+        )
+        Text(label, style = TextStyle(color = st.label, fontSize = 9.sp), maxLines = 1)
+    }
+}
+
 // ---------------- Bausteine ----------------
 
 /*
@@ -197,6 +300,8 @@ private val LocalTextFix = compositionLocalOf { 1f }
 @Composable
 private fun TextUnit.fix(): TextUnit = (value / LocalTextFix.current).sp
 private val WIDE_FULL = 162.dp
+/** Ab hier (4×3) passt der Mittelteil mit Ampel, Empfehlung und Kreisen. */
+private val WIDE_TALL = 240.dp
 private val WIDE_NO_CURVE = 100.dp
 
 /**

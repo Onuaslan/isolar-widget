@@ -23,6 +23,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
+import de.isolarwidget.data.forecast.ForecastRepository
+import de.isolarwidget.data.forecast.PhoneLocation
+import de.isolarwidget.data.forecast.SunOutlook
 
 data class UiState(
     val region: Region,
@@ -56,10 +60,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Tageswerte vergangener Tage für Woche/Monat/Jahr und Ersparnis. */
     val history: StateFlow<Map<LocalDate, DayEnergy>> = repo.history.days
 
+    private val forecast = ForecastRepository.get(app)
+
+    /** Sonnen-Prognose (heute + 2 Tage) für die Karte auf der Startseite. */
+    val outlook: StateFlow<SunOutlook> =
+        forecast.outlookFlow(settingsStore.flow.map { it.forecast }).stateIn(viewModelScope, SharingStarted.Eagerly, SunOutlook.EMPTY)
+
+    private val _locationMessage = MutableStateFlow<String?>(null)
+    val locationMessage: StateFlow<String?> = _locationMessage.asStateFlow()
+
+    /** Nach erteilter Erlaubnis: Standort grob übernehmen und Prognose sofort holen. */
+    fun usePhoneLocation() = viewModelScope.launch {
+        _locationMessage.value = "Standort wird ermittelt …"
+        val loc = PhoneLocation.coarse(getApplication())
+        if (loc == null) {
+            _locationMessage.value = "Standort nicht verfügbar. Ist die Standortfunktion am Handy eingeschaltet?"
+            return@launch
+        }
+        settingsStore.update { it.copy(forecast = it.forecast.copy(lat = loc.first, lon = loc.second)) }
+        _locationMessage.value = "Standort übernommen."
+        refreshForecast(force = true)
+    }
+
+    fun locationDenied() { _locationMessage.value = "Ohne Standort-Erlaubnis kann die App keine Prognose holen." }
+
+    private suspend fun refreshForecast(force: Boolean) {
+        val before = forecast.fetchedAtMs()
+        forecast.refreshIfDue(settingsStore.current().forecast, force)
+        if (forecast.fetchedAtMs() != before) Widgets.updateAll(getApplication())
+    }
+
     fun updateSettings(transform: (Settings) -> Settings) = viewModelScope.launch {
         val before = settingsStore.current()
         settingsStore.update(transform)
         val after = settingsStore.current()
+        if (before.forecast != after.forecast) refreshForecast(force = false)
         if (before.liveMode != after.liveMode) {
             if (after.liveMode) LiveService.ensure(getApplication()) else LiveService.stop(getApplication())
         }
@@ -69,6 +104,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** App im Vordergrund: Live-Modus starten (aus dem Vordergrund immer erlaubt). */
     fun onForeground() {
         LiveService.ensure(getApplication())
+        viewModelScope.launch { refreshForecast(force = false) }
     }
 
     private fun initialState(): UiState {
