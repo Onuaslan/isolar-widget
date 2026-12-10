@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.res.Configuration
 import android.content.Intent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
@@ -117,7 +119,8 @@ class SmallWidget : CacheWidget() {
     @Composable
     override fun Body(s: PvSnapshot) {
         val c = LocalSize.current.height < SMALL_FULL
-        Card(c) {
+        val fontScale = LocalContext.current.resources.configuration.fontScale
+        CompositionLocalProvider(LocalTextFix provides fontScale.coerceAtLeast(1f)) { Card(c) {
             Header(s, c)
             Spacer(GlanceModifier.defaultWeight())
             ValueBlock("Tagesertrag", s.values?.dailyYieldKwh, if (c) 18.sp else 23.sp, c)
@@ -125,7 +128,7 @@ class SmallWidget : CacheWidget() {
             BottomRow(s, c) {
                 ValueBlock("Tagesverbrauch", s.values?.consumptionTodayKwh, if (c) 18.sp else 23.sp, c)
             }
-        }
+        } }
     }
 }
 
@@ -184,6 +187,15 @@ class WideWidget : CacheWidget() {
  * Darunter (z. B. im Querformat) wird kompakt dargestellt, ganz flach ohne Kurven.
  */
 private val SMALL_FULL = 172.dp
+
+/**
+ * Teiler für Schriftgrößen in Kopfzeile und Werten. Das kleine 2×2 hat keinen Platz für große
+ * Systemschrift (Titel und Tagesverbrauch wurden abgeschnitten) und gleicht sie deshalb aus.
+ */
+private val LocalTextFix = compositionLocalOf { 1f }
+
+@Composable
+private fun TextUnit.fix(): TextUnit = (value / LocalTextFix.current).sp
 private val WIDE_FULL = 162.dp
 private val WIDE_NO_CURVE = 100.dp
 
@@ -235,11 +247,11 @@ private fun Header(s: PvSnapshot, compact: Boolean, extras: Boolean = false, tit
     val cfg = LocalCfg.current
     val density = LocalContext.current.resources.displayMetrics.density
     val (stand, standColor) = standLine(s)
-    val standStyle = TextStyle(color = standColor, fontSize = 11.sp, fontWeight = if (standColor == st.label) FontWeight.Normal else FontWeight.Medium)
+    val standStyle = TextStyle(color = standColor, fontSize = 11.sp.fix(), fontWeight = if (standColor == st.label) FontWeight.Normal else FontWeight.Medium)
     val showPill = extras && cfg.ampelInWidget
     Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            title, style = TextStyle(color = st.title, fontSize = 13.sp), maxLines = 1,
+            title, style = TextStyle(color = st.title, fontSize = 13.sp.fix()), maxLines = 1,
             modifier = if (compact) GlanceModifier else GlanceModifier.defaultWeight(),
         )
         if (compact) {
@@ -259,7 +271,7 @@ private fun Header(s: PvSnapshot, compact: Boolean, extras: Boolean = false, tit
         if (info == null) Text(stand, style = standStyle, maxLines = 1)
         else Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stand, style = standStyle, maxLines = 1, modifier = GlanceModifier.defaultWeight())
-            Text(info, style = TextStyle(color = st.label, fontSize = 9.sp), maxLines = 1)
+            Text(info, style = TextStyle(color = st.label, fontSize = 9.sp.fix()), maxLines = 1)
         }
     }
 }

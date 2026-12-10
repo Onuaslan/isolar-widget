@@ -9,7 +9,8 @@ object Format {
     fun power(w: Double?): String = when {
         w == null -> "–"
         abs(w) >= 1000 -> String.format(Locale.GERMANY, "%.2f kW", w / 1000)
-        else -> String.format(Locale.GERMANY, "%.0f W", w)
+        // auf ganze Watt runden, damit nie „-0 W“ erscheint
+        else -> String.format(Locale.GERMANY, "%d W", Math.round(w))
     }
 
     /** + Bezug / − Einspeisung, mit Richtung im Text. */
@@ -37,7 +38,8 @@ object Format {
     fun powerShort(w: Double?): String = when {
         w == null -> "–"
         abs(w) >= 1000 -> String.format(Locale.GERMANY, "%.1f kW", w / 1000)
-        else -> String.format(Locale.GERMANY, "%.0f W", w)
+        // auf ganze Watt runden, damit nie „-0 W“ erscheint
+        else -> String.format(Locale.GERMANY, "%d W", Math.round(w))
     }
 
     /** "1,54 €" bzw. "1.127 €" ab 1.000 €. */
