@@ -3,4 +3,5 @@
     <string name="app_name">PV Control</string>
     <string name="widget_small_description">Mein Zuhause 2×2: Tagesertrag, Tagesverbrauch, Batterie</string>
     <string name="widget_wide_description">Mein Zuhause 4×2: mit Kurven für Ertrag und Verbrauch</string>
+    <string name="widget_now_description">Jetzt 2×2: Ampel, ob sich Verbraucher lohnen, dazu Autarkie und Eigenverbrauch</string>
 </resources>

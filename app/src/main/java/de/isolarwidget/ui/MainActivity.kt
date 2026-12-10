@@ -58,6 +58,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.isolarwidget.data.api.Region
 import de.isolarwidget.data.auth.OAuth
 import de.isolarwidget.data.cache.PvSnapshot
+import de.isolarwidget.settings.Settings
+import android.Manifest
+import android.os.Build
+import android.provider.Settings as AndroidSettings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import de.isolarwidget.live.Notifier
+import de.isolarwidget.logic.DayEnergy
+import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
 
@@ -73,14 +83,27 @@ class MainActivity : ComponentActivity() {
         val playSplash = savedInstanceState == null && intent?.data == null
         handleIntent(intent)
         setContent {
-            PvTheme {
+            val cfg by vm.settings.collectAsStateWithLifecycle()
+            PvTheme(cfg.theme, cfg.accent) {
                 var splash by rememberSaveable { mutableStateOf(playSplash) }
                 val ui by vm.ui.collectAsStateWithLifecycle()
                 val snap by vm.snapshot.collectAsStateWithLifecycle()
+                val history by vm.history.collectAsStateWithLifecycle()
                 Box(Modifier.fillMaxSize().background(Pv.background)) {
-                    if (splash) SplashScreen { splash = false } else Screen(ui, snap)
+                    if (splash) SplashScreen { splash = false } else Screen(ui, snap, cfg, history)
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        vm.onForeground()
+    }
+
+    private fun openAppSettings() {
+        runCatching {
+            startActivity(Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
     }
 
@@ -103,9 +126,20 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Screen(ui: UiState, snap: PvSnapshot) {
+    private fun Screen(ui: UiState, snap: PvSnapshot, cfg: Settings, history: Map<LocalDate, DayEnergy>) {
         // Ohne Anmeldung direkt die Einrichtung zeigen
         var showSettings by rememberSaveable { mutableStateOf(!ui.loggedIn) }
+        // Android 13+: Erlaubnis für Daueranzeige und Hinweise einmal erfragen, sobald eine Anlage gewählt ist
+        val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) vm.onForeground()
+        }
+        var asked by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(ui.selectedPlantName) {
+            if (!asked && ui.selectedPlantName != null && Build.VERSION.SDK_INT >= 33 && !Notifier.canPost(this@MainActivity)) {
+                asked = true
+                notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 600.dp
             Column(
@@ -114,21 +148,36 @@ class MainActivity : ComponentActivity() {
                     .padding(horizontal = 18.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                AppHeader(snap, ui.selectedPlantName)
+                AppHeader(snap, ui.selectedPlantName, cfg.staleMin, cfg.offlineMin)
                 if (ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Pv.Turquoise, trackColor = Pv.Tile)
                 ui.message?.let { Text(it, color = Pv.Turquoise, fontSize = 14.sp) }
                 snap.message?.takeIf { snap.status != SyncStatus.OK }?.let { Text(it, color = Pv.Salmon, fontSize = 14.sp) }
 
-                HeroCard(snap, onRefresh = { vm.syncNow() })
-                DayTiles(snap.values)
                 if (wide) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
-                        DayCurveCard(snap, Modifier.weight(1.4f))
-                        TodayCard(snap.values, Modifier.weight(1f))
+                    // Aufgeklappt (Honor Magic V6) und Querformat: zwei Spalten, gleiche Größen wie im Hochformat
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            HeroCard(snap, onRefresh = { vm.syncNow() })
+                            DayTiles(snap.values)
+                            NowCard(snap, cfg)
+                            WeekMiniCard(history, snap.values)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            DayCurveCard(snap)
+                            TodayCard(snap.values)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
+                        YieldsCard(history, snap.values, Modifier.weight(1f))
+                        SavingsSection(history, snap.values, cfg, Modifier.weight(1f))
                     }
                 } else {
+                    HeroCard(snap, onRefresh = { vm.syncNow() })
+                    DayTiles(snap.values)
                     DayCurveCard(snap)
+                    YieldsCard(history, snap.values)
                     TodayCard(snap.values)
+                    SavingsSection(history, snap.values, cfg)
                 }
 
                 PvCard {
@@ -142,7 +191,19 @@ class MainActivity : ComponentActivity() {
                     SoftButton(if (showSettings) "Einstellungen schließen" else "Einstellungen & Zugang") { showSettings = !showSettings }
                 }
                 AnimatedVisibility(showSettings) {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { Settings(ui) }
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        AccessSettings(ui)
+                        if (ui.loggedIn) {
+                            val update: ((Settings) -> Settings) -> Unit = { t -> vm.updateSettings(t) }
+                            val askPermission = {
+                                if (Build.VERSION.SDK_INT >= 33 && !Notifier.canPost(this@MainActivity)) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            LiveCard(cfg, { t -> askPermission(); update(t) }, ::openAppSettings)
+                            NotificationsCard(cfg) { t -> askPermission(); update(t) }
+                            PricesCard(cfg, update)
+                            AppearanceCard(cfg, update)
+                        }
+                    }
                 }
                 Text(
                     "PV Control ist keine App von Sungrow. iSolarCloud ist eine Marke der Sungrow Power Supply Co., Ltd.",
@@ -154,7 +215,7 @@ class MainActivity : ComponentActivity() {
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
-    private fun Settings(ui: UiState) {
+    private fun AccessSettings(ui: UiState) {
         var pasted by remember { mutableStateOf("") }
         var portalUrl by remember { mutableStateOf("") }
         PvCard {

@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, "claude/**"]
   workflow_dispatch:
 
 permissions:
@@ -27,7 +27,7 @@ jobs:
           gradle-version: "8.11.1"
 
       - name: Unit-Tests
-        run: gradle :app:testDebugUnitTest --no-daemon --tests 'de.isolarwidget.RealtimeParserTest'
+        run: gradle :app:testDebugUnitTest --no-daemon --tests 'de.isolarwidget.RealtimeParserTest' --tests 'de.isolarwidget.LogicTest'
 
       # Grafik-Vorschau (Robolectric lädt dafür Android-Jars nach) – darf den APK-Build nicht blockieren
       - name: Grafik-Vorschau rendern
@@ -42,15 +42,17 @@ jobs:
           path: app/build/previews/
           if-no-files-found: ignore
 
-      - name: Vorschau in Branch "previews" ablegen
+      # main → Branch "previews", Arbeitszweige → "previews-test" (überschreibt nicht die Vorschau von main)
+      - name: Vorschau in Branch ablegen
         if: always()
         run: |
           [ -d app/build/previews ] || exit 0
+          BR=previews; [ "${{ github.ref_name }}" = "main" ] || BR=previews-test
           cd app/build/previews
-          git init -q && git checkout -q -b previews
+          git init -q && git checkout -q -b "$BR"
           git -c user.name=ci -c user.email=ci@users.noreply.github.com add -A
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Vorschau ${{ github.sha }}"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" previews
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "$BR"
 
       - name: Debug-APK bauen
         run: gradle :app:assembleDebug --no-daemon
@@ -83,15 +85,32 @@ jobs:
         run: |
           gradle :app:bundleRelease --no-daemon
           cp app/build/outputs/bundle/release/app-release.aab pv-control.aab
-          if jarsigner -verify pv-control.aab | grep -q "jar verified"; then echo "Bundle ist signiert."; else echo "::warning::Bundle ist NICHT signiert."; fi
+          # Nur signierte Bundles werden veröffentlicht (Google Play nimmt keine unsignierten an).
+          if jarsigner -verify pv-control.aab | grep -q "jar verified"; then
+            echo "Bundle ist signiert."
+          else
+            echo "::warning::Bundle ist NICHT signiert – nur als pv-control-unsigniert.aab bereitgestellt (nicht für Google Play)."
+            mv pv-control.aab pv-control-unsigniert.aab
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: pv-control-aab
-          path: pv-control.aab
+          path: pv-control*.aab
+
+      # Alte Bundles entfernen, damit nie ein veraltetes oder unsigniertes .aab liegen bleibt
+      - name: Alte Bundles im Release entfernen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$([ "${{ github.ref_name }}" = "main" ] && echo latest || echo test)
+          for f in pv-control.aab pv-control-unsigniert.aab; do
+            gh release delete-asset "$TAG" "$f" -y -R "${{ github.repository }}" 2>/dev/null || true
+          done
 
       # Fester Release "latest": Download-Link bleibt immer gleich, ideal fürs Handy.
       - name: Release "latest" aktualisieren
+        if: github.ref_name == 'main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
@@ -102,3 +121,21 @@ jobs:
           files: |
             pv-widget.apk
             pv-control.aab
+            pv-control-unsigniert.aab
+
+      # Arbeitszweige: eigene Test-Version, damit "latest" (main) unberührt bleibt
+      - name: Release "test" aktualisieren
+        if: github.ref_name != 'main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: test
+          target_commitish: ${{ github.sha }}
+          name: Test-Version (noch nicht freigegeben)
+          body: "Automatisch gebaut aus ${{ github.ref_name }} (${{ github.sha }}). Am Handy: pv-widget.apk antippen und installieren – ersetzt die bisherige Test-Version, Daten bleiben erhalten. pv-control.aab = signiertes Bundle für Google Play; pv-control-unsigniert.aab ist NICHT hochladbar (Upload-Key-Secrets fehlen)."
+          prerelease: true
+          make_latest: false
+          fail_on_unmatched_files: false
+          files: |
+            pv-widget.apk
+            pv-control.aab
+            pv-control-unsigniert.aab

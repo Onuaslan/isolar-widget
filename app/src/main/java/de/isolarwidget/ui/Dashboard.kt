@@ -49,19 +49,26 @@ import kotlin.math.abs
 // ---------------- Kopf ----------------
 
 @Composable
-fun AppHeader(snap: PvSnapshot, plantName: String?) {
+fun AppHeader(snap: PvSnapshot, plantName: String?, staleMin: Int = 45, offlineMin: Int = 180) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
-            Modifier.size(54.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFF2A373B)),
+            Modifier.size(54.dp).clip(RoundedCornerShape(16.dp)).background(Pv.IconBox),
             contentAlignment = Alignment.Center,
         ) { Canvas(Modifier.size(38.dp)) { drawSunLogo() } }
         Spacer(Modifier.width(14.dp))
         Column {
             Text("PV Control", style = TextStyle(color = Pv.Text, fontSize = 26.sp, fontWeight = FontWeight.Bold))
-            val stand = if (snap.syncing) "aktualisiere…" else "Stand ${Format.time(snap.lastUpdatedEpochMs)}"
+            val fresh = de.isolarwidget.logic.FreshnessCalc.of(snap.lastUpdatedEpochMs, System.currentTimeMillis(), staleMin, offlineMin)
+            val t = Format.time(snap.lastUpdatedEpochMs)
+            val (stand, color) = when {
+                snap.syncing -> "aktualisiere…" to Pv.Sub
+                fresh == de.isolarwidget.logic.Freshness.OFFLINE -> "⚠ Stand $t · offline" to Pv.Salmon
+                fresh == de.isolarwidget.logic.Freshness.ALT -> "Stand $t · alt" to Pv.Yellow
+                else -> "Stand $t" to Pv.Sub
+            }
             Text(
                 listOfNotNull(plantName ?: "Mein Zuhause", stand).joinToString(" · "),
-                style = TextStyle(color = if (snap.isOutdated() && !snap.syncing) Pv.Orange else Pv.Sub, fontSize = 15.sp),
+                style = TextStyle(color = color, fontSize = 15.sp),
                 maxLines = 1,
             )
         }
@@ -97,7 +104,7 @@ fun HeroCard(snap: PvSnapshot, onRefresh: () -> Unit) {
     val mode = v.mode()
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Pv.hero)
-            .border(1.dp, Color(0xFF3A4A4E), RoundedCornerShape(30.dp)).padding(20.dp),
+            .border(1.dp, Pv.HeroBorder, RoundedCornerShape(30.dp)).padding(20.dp),
     ) {
         Text("Gerade", style = TextStyle(color = Pv.Sub, fontSize = 15.sp))
         Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -108,7 +115,7 @@ fun HeroCard(snap: PvSnapshot, onRefresh: () -> Unit) {
                 modifier = Modifier.weight(1f), maxLines = 1,
             )
             Box(
-                Modifier.size(52.dp).clip(CircleShape).background(Color(0xFF4A5558)).clickable(onClick = onRefresh),
+                Modifier.size(52.dp).clip(CircleShape).background(Pv.RefreshBg).clickable(onClick = onRefresh),
                 contentAlignment = Alignment.Center,
             ) { Canvas(Modifier.size(24.dp)) { drawRefresh(if (snap.syncing) Pv.Sub else Pv.Text) } }
         }
@@ -233,7 +240,7 @@ fun TodayCard(v: PvValues?, modifier: Modifier = Modifier) {
         TodayRow("Einspeisung", Format.number(v?.feedInTodayKwh) + " kWh")
         TodayRow("Akku geladen / entladen", "${Format.number1(v?.batteryChargeTodayKwh)} / ${Format.number1(v?.batteryDischargeTodayKwh)} kWh")
         val soc = v?.batterySocPct
-        Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xFF2D393D))) {
+        Box(Modifier.padding(top = 12.dp).fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(Pv.Track)) {
             if (soc != null) Box(
                 Modifier.fillMaxWidth((soc / 100.0).toFloat().coerceIn(0f, 1f)).height(10.dp).background(Pv.gradient),
             )
@@ -266,7 +273,7 @@ private fun TodayRow(label: String, value: String, first: Boolean = false) {
 fun SoftButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
         modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Pv.Button)
-            .border(1.dp, Color(0xFF485457), RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(14.dp),
+            .border(1.dp, Pv.ButtonBorder, RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(14.dp),
         contentAlignment = Alignment.Center,
     ) { Text(text, style = TextStyle(color = Pv.Text, fontSize = 16.sp)) }
 }
@@ -287,7 +294,7 @@ private fun DrawScope.drawDayChart(curve: DayCurve) {
     val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 8f))
     for (k in 0..2) {
         val y = size.height * (0.1f + 0.4f * k)
-        drawLine(Color(0xFF2E3A3E), Offset(0f, y), Offset(size.width, y), strokeWidth = 2f, pathEffect = dash)
+        drawLine(Pv.Track, Offset(0f, y), Offset(size.width, y), strokeWidth = 2f, pathEffect = dash)
     }
     val all = (curve.pv + curve.load).filterNotNull()
     if (all.isEmpty()) return

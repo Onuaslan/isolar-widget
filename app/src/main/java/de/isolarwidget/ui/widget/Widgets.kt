@@ -5,10 +5,13 @@ import android.content.Context
 import android.content.res.Configuration
 import android.content.Intent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
@@ -52,24 +55,34 @@ import de.isolarwidget.R
 import de.isolarwidget.data.cache.DayCurve
 import de.isolarwidget.data.cache.PvCache
 import de.isolarwidget.data.cache.PvSnapshot
+import de.isolarwidget.logic.Ampel
+import de.isolarwidget.logic.DayEnergy
+import de.isolarwidget.logic.Freshness
+import de.isolarwidget.logic.FreshnessCalc
+import de.isolarwidget.logic.Quotas
+import de.isolarwidget.logic.SavingsCalc
+import de.isolarwidget.logic.Surplus
+import de.isolarwidget.settings.AppSettings
+import de.isolarwidget.settings.InfoLine
+import de.isolarwidget.settings.Settings
 import de.isolarwidget.ui.Format
 import de.isolarwidget.ui.MainActivity
+import de.isolarwidget.live.LiveService
 import de.isolarwidget.worker.SyncScheduler
 import java.time.LocalDate
 
-// PV-Control-Stil: dunkle Petrol-Karte (Verlauf aus drawable/widget_bg), helle Schrift
-private val TITLE = ColorProvider(Color(0xFFEEF3F3))
-private val LABEL = ColorProvider(Color(0xFF9FADB0))
-private val VALUE = ColorProvider(Color(0xFFEEF3F3))
-private val WARN = ColorProvider(Color(0xFFF2A65A))
-
-/** Aktualisiert beide Widget-Typen (nach Sync, Refresh, Einstellungen). */
+/** Aktualisiert alle Widget-Typen (nach Sync, Refresh, Einstellungen). */
 object Widgets {
     suspend fun updateAll(context: Context) {
         SmallWidget().updateAll(context)
         WideWidget().updateAll(context)
+        NowWidget().updateAll(context)
     }
 }
+
+/** Farben und Einstellungen für das aktuelle Rendern (Dunkel/Hell, Akzent, Ampel, Grenzen). */
+private val LocalStyle = androidx.compose.runtime.staticCompositionLocalOf<WidgetStyle> { error("kein Stil") }
+private val LocalCfg = androidx.compose.runtime.staticCompositionLocalOf { Settings() }
 
 /** Basis: liest ausschließlich den lokalen Cache – kein Netzwerk beim Rendern. */
 abstract class CacheWidget : GlanceAppWidget() {
@@ -79,14 +92,24 @@ abstract class CacheWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val cache = PvCache(context)
+        val settings = AppSettings.get(context)
+        val initialCfg = settings.current()
         provideContent {
             val snap by cache.snapshot.collectAsState(initial = PvSnapshot.EMPTY)
-            Content(snap)
+            val cfg by settings.flow.collectAsState(initial = initialCfg)
+            Content(snap, cfg)
         }
     }
 
+    /** Rendert mit Stil aus den Einstellungen (Dunkel/Hell, Akzentfarbe). */
     @Composable
-    abstract fun Content(s: PvSnapshot)
+    fun Content(s: PvSnapshot, cfg: Settings = Settings()) {
+        val style = WidgetStyle.of(LocalContext.current, cfg)
+        androidx.compose.runtime.CompositionLocalProvider(LocalStyle provides style, LocalCfg provides cfg) { Body(s) }
+    }
+
+    @Composable
+    protected abstract fun Body(s: PvSnapshot)
 }
 
 /** „Mein Zuhause“ 2×2: Tagesertrag und Tagesverbrauch. */
@@ -94,9 +117,10 @@ class SmallWidget : CacheWidget() {
     override val breakpoints = setOf(DpSize(110.dp, 60.dp), DpSize(110.dp, SMALL_FULL))
 
     @Composable
-    override fun Content(s: PvSnapshot) {
+    override fun Body(s: PvSnapshot) {
         val c = LocalSize.current.height < SMALL_FULL
-        Card(c) {
+        val fontScale = LocalContext.current.resources.configuration.fontScale
+        CompositionLocalProvider(LocalTextFix provides fontScale.coerceAtLeast(1f)) { Card(c) {
             Header(s, c)
             Spacer(GlanceModifier.defaultWeight())
             ValueBlock("Tagesertrag", s.values?.dailyYieldKwh, if (c) 18.sp else 23.sp, c)
@@ -104,7 +128,7 @@ class SmallWidget : CacheWidget() {
             BottomRow(s, c) {
                 ValueBlock("Tagesverbrauch", s.values?.consumptionTodayKwh, if (c) 18.sp else 23.sp, c)
             }
-        }
+        } }
     }
 }
 
@@ -113,7 +137,8 @@ class WideWidget : CacheWidget() {
     override val breakpoints = setOf(DpSize(250.dp, 40.dp), DpSize(250.dp, WIDE_NO_CURVE), DpSize(250.dp, WIDE_FULL))
 
     @Composable
-    override fun Content(s: PvSnapshot) {
+    override fun Body(s: PvSnapshot) {
+        val st = LocalStyle.current
         val h = LocalSize.current.height
         val c = h < WIDE_FULL
         val showCurve = h >= WIDE_NO_CURVE
@@ -126,12 +151,12 @@ class WideWidget : CacheWidget() {
         val valueSize = if (c) 18.sp else 22.sp
         val curve = s.todayCurve()
         Card(c, tight = !showCurve) {
-            Header(s, c)
+            Header(s, c, extras = true)
             Spacer(GlanceModifier.defaultWeight())
             Row(GlanceModifier.fillMaxWidth()) {
                 Column(GlanceModifier.defaultWeight()) {
                     if (showCurve) {
-                        Curve(curve.pv, colW, curveH, WidgetGraphics.ORANGE, fill = true, labels = labels)
+                        Curve(curve.pv, colW, curveH, st.orange, fill = true, labels = labels)
                         Spacer(GlanceModifier.height(gap))
                     }
                     ValueBlock("Tagesertrag", s.values?.dailyYieldKwh, valueSize, c)
@@ -139,7 +164,7 @@ class WideWidget : CacheWidget() {
                 Spacer(GlanceModifier.width(20.dp))
                 Column(GlanceModifier.defaultWeight()) {
                     if (showCurve) {
-                        Curve(curve.load, colW, curveH, WidgetGraphics.TURQUOISE, fill = false, labels = labels)
+                        Curve(curve.load, colW, curveH, st.turquoise, fill = false, labels = labels)
                         Spacer(GlanceModifier.height(gap))
                     }
                     // Knopf nur neben dem Wert, damit „Tagesverbrauch“ die volle Breite hat
@@ -162,6 +187,15 @@ class WideWidget : CacheWidget() {
  * Darunter (z. B. im Querformat) wird kompakt dargestellt, ganz flach ohne Kurven.
  */
 private val SMALL_FULL = 172.dp
+
+/**
+ * Teiler für Schriftgrößen in Kopfzeile und Werten. Das kleine 2×2 hat keinen Platz für große
+ * Systemschrift (Titel und Tagesverbrauch wurden abgeschnitten) und gleicht sie deshalb aus.
+ */
+private val LocalTextFix = compositionLocalOf { 1f }
+
+@Composable
+private fun TextUnit.fix(): TextUnit = (value / LocalTextFix.current).sp
 private val WIDE_FULL = 162.dp
 private val WIDE_NO_CURVE = 100.dp
 
@@ -194,7 +228,7 @@ private fun PvSnapshot.todayCurve(): DayCurve =
 @Composable
 private fun Card(compact: Boolean, tight: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier = GlanceModifier.fillMaxSize().background(ImageProvider(R.drawable.widget_bg)).cornerRadius(24.dp)
+        modifier = GlanceModifier.fillMaxSize().background(ImageProvider(LocalStyle.current.bg)).cornerRadius(24.dp)
             // tight (4×1): weniger Rand oben/unten, sonst wird die Unterkante der Zahlen abgeschnitten
             .padding(horizontal = 18.dp, vertical = if (tight) 4.dp else if (compact) 10.dp else 16.dp)
             .clickable(actionRunCallback<OpenIsolarAction>()),
@@ -205,35 +239,110 @@ private fun Card(compact: Boolean, tight: Boolean = false, content: @Composable 
 /**
  * Titel links, Batterie rechts – wie Vorlage. Der Titel bekommt das Gewicht, damit die Batterie
  * nie abgeschnitten wird. Der Aktualisieren-Knopf sitzt rechts unten (siehe [BottomRow]).
+ * [extras] (nur 4×2): kleine Ampel-Zeile oben rechts und darunter Autarkie/Eigenverbrauch oder Ersparnis.
  */
 @Composable
-private fun Header(s: PvSnapshot, compact: Boolean) {
+private fun Header(s: PvSnapshot, compact: Boolean, extras: Boolean = false, title: String = "Mein Zuhause") {
+    val st = LocalStyle.current
+    val cfg = LocalCfg.current
     val density = LocalContext.current.resources.displayMetrics.density
-    // Uhrzeit der letzten Aktualisierung, immer sichtbar; orange, wenn veraltet
-    val outdated = s.isOutdated() && !s.syncing
-    val stand = when {
-        s.syncing -> "Aktualisiere…"
-        outdated -> "Stand ${Format.time(s.lastUpdatedEpochMs)} · nicht aktuell"
-        else -> "Stand ${Format.time(s.lastUpdatedEpochMs)}"
-    }
-    val standStyle = TextStyle(color = if (outdated) WARN else LABEL, fontSize = 11.sp)
+    val (stand, standColor) = standLine(s)
+    val standStyle = TextStyle(color = standColor, fontSize = 11.sp.fix(), fontWeight = if (standColor == st.label) FontWeight.Normal else FontWeight.Medium)
+    val showPill = extras && cfg.ampelInWidget
     Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            "Mein Zuhause", style = TextStyle(color = TITLE, fontSize = 13.sp), maxLines = 1,
+            title, style = TextStyle(color = st.title, fontSize = 13.sp.fix()), maxLines = 1,
             modifier = if (compact) GlanceModifier else GlanceModifier.defaultWeight(),
         )
         if (compact) {
             // Kompakt: Stand-Zeile in die Kopfzeile, spart eine Zeile Höhe
             Text("  $stand", style = standStyle, maxLines = 1, modifier = GlanceModifier.defaultWeight())
         }
+        if (showPill) AmpelPill(s, compact)
         Spacer(GlanceModifier.width(6.dp))
         Image(
-            provider = ImageProvider(WidgetGraphics.battery(s.values?.batterySocPct, (22 * density).toInt(), (12 * density).toInt())),
+            provider = ImageProvider(WidgetGraphics.battery(s.values?.batterySocPct, (22 * density).toInt(), (12 * density).toInt(), accent = st.accent)),
             contentDescription = "Batterie ${Format.percent(s.values?.batterySocPct)}, tippen zum Aktualisieren",
             modifier = GlanceModifier.size(22.dp, 12.dp).clickable(actionRunCallback<RefreshAction>()),
         )
     }
-    if (!compact) Text(stand, style = standStyle, maxLines = 1)
+    if (!compact) {
+        val info = if (extras) infoLine(s, cfg) else null
+        if (info == null) Text(stand, style = standStyle, maxLines = 1)
+        else Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stand, style = standStyle, maxLines = 1, modifier = GlanceModifier.defaultWeight())
+            Text(info, style = TextStyle(color = st.label, fontSize = 9.sp.fix()), maxLines = 1)
+        }
+    }
+}
+
+/** „Stand 14:05“ grau, ab der Alt-Grenze gelb mit „· alt“, ab der Offline-Grenze orange mit Warnzeichen. */
+@Composable
+private fun standLine(s: PvSnapshot): Pair<String, ColorProvider> {
+    val st = LocalStyle.current
+    val cfg = LocalCfg.current
+    if (s.syncing) return "Aktualisiere…" to st.label
+    if (s.lastUpdatedEpochMs == null) return "⚠ keine Daten" to st.offline
+    val t = Format.time(s.lastUpdatedEpochMs)
+    return when (FreshnessCalc.of(s.lastUpdatedEpochMs, System.currentTimeMillis(), cfg.staleMin, cfg.offlineMin)) {
+        Freshness.AKTUELL -> "Stand $t" to st.label
+        Freshness.ALT -> "Stand $t · alt" to st.stale
+        Freshness.OFFLINE -> "⚠ Stand $t · offline" to st.offline
+    }
+}
+
+/** Kleine Zeile rechts neben „Stand“: Quoten oder Ersparnis von heute. */
+private fun infoLine(s: PvSnapshot, cfg: Settings): String? {
+    val v = s.values ?: return null
+    return when (cfg.infoLine) {
+        InfoLine.AUS -> null
+        InfoLine.QUOTEN -> {
+            val a = Quotas.autarky(v.consumptionTodayKwh, v.gridBuyTodayKwh)
+            val e = Quotas.selfConsumption(v.dailyYieldKwh, v.feedInTodayKwh)
+            if (a == null && e == null) null else "Autarkie ${Format.percent(a)} · Eigenverbrauch ${Format.percent(e)}"
+        }
+        InfoLine.ERSPARNIS -> {
+            val day = DayEnergy(v.dailyYieldKwh, v.consumptionTodayKwh, v.feedInTodayKwh, v.gridBuyTodayKwh)
+            "Heute gespart ${Format.euro(SavingsCalc.forDay(LocalDate.now(), day, cfg.tariffs).totalEuro)}"
+        }
+    }
+}
+
+private val GREEN = Color(0xFF4FD27A)
+private val YELLOW = Color(0xFFF4C95D)
+private val RED = Color(0xFFF07F4F)
+private val GRAY = Color(0xFF8B989B)
+
+/** Farbe und kurzer Text der Ampel („Überschuss 1,9 kW“, „Knapp 0,4 kW“, „Bezug 1,2 kW“). */
+private fun ampelLabel(a: Ampel, w: Double?): Pair<Color, String> = when (a) {
+    Ampel.GRUEN -> GREEN to "Überschuss ${Format.powerShort(w)}"
+    Ampel.GELB -> YELLOW to "Knapp ${Format.powerShort(w)}"
+    Ampel.ROT -> RED to "Bezug ${Format.powerShort(w?.let { -it })}"
+    Ampel.GRAU -> GRAY to "nicht aktuell"
+}
+
+@Composable
+private fun AmpelPill(s: PvSnapshot, compact: Boolean) {
+    val st = LocalStyle.current
+    val cfg = LocalCfg.current
+    val v = s.values
+    val amp = Surplus.ampel(v?.pvPowerW, v?.loadPowerW, cfg.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
+    val (color, text) = ampelLabel(amp.ampel, amp.surplusW)
+    // Im hellen Design dunklere Schrift, damit Gelb/Grün auf hellem Grund lesbar bleiben
+    val textColor = if (st.dark) color else Color(
+        red = color.red * 0.62f, green = color.green * 0.62f, blue = color.blue * 0.62f, alpha = 1f,
+    )
+    Spacer(GlanceModifier.width(6.dp))
+    Row(
+        GlanceModifier.background(st.pillBg).cornerRadius(10.dp).padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("● ", style = TextStyle(color = ColorProvider(color), fontSize = 9.sp), maxLines = 1)
+        Text(
+            if (compact) text.substringAfter(' ') else text,
+            style = TextStyle(color = ColorProvider(textColor), fontSize = 10.sp, fontWeight = FontWeight.Medium), maxLines = 1,
+        )
+    }
 }
 
 /**
@@ -265,7 +374,7 @@ private fun RefreshIcon(s: PvSnapshot, icon: Dp, touch: Dp, density: Float) {
                 provider = ImageProvider(
                     WidgetGraphics.refresh(
                         (icon.value * density).toInt(),
-                        if (s.syncing) 0xFFE0E8E9.toInt() else 0xFF9FADB0.toInt(),
+                        if (s.syncing) LocalStyle.current.refreshActive else LocalStyle.current.refresh,
                     ),
                 ),
                 contentDescription = "Aktualisieren",
@@ -280,12 +389,13 @@ private fun ValueBlock(
     /** Optional rechts in der Wertzeile (Aktualisieren-Knopf); die Beschriftung darüber behält die volle Breite. */
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    val st = LocalStyle.current
     Column(if (trailing != null) GlanceModifier.fillMaxWidth() else GlanceModifier) {
-        Text(label, style = TextStyle(color = LABEL, fontSize = if (compact) 11.sp else 13.sp), maxLines = 1)
+        Text(label, style = TextStyle(color = st.label, fontSize = (if (compact) 11.sp else 13.sp).fix()), maxLines = 1)
         if (!compact) Spacer(GlanceModifier.height(2.dp))
         Row(if (trailing != null) GlanceModifier.fillMaxWidth() else GlanceModifier, verticalAlignment = Alignment.Bottom) {
-            Text(Format.number(kwh), style = TextStyle(color = VALUE, fontSize = size, fontWeight = FontWeight.Bold), maxLines = 1)
-            Text(" kWh", style = TextStyle(color = VALUE, fontSize = if (compact) 11.sp else 13.sp), maxLines = 1, modifier = GlanceModifier.padding(bottom = if (compact) 2.dp else 3.dp))
+            Text(Format.number(kwh), style = TextStyle(color = st.value, fontSize = size.fix(), fontWeight = FontWeight.Bold), maxLines = 1)
+            Text(" kWh", style = TextStyle(color = st.value, fontSize = (if (compact) 11.sp else 13.sp).fix()), maxLines = 1, modifier = GlanceModifier.padding(bottom = if (compact) 2.dp else 3.dp))
             if (trailing != null) {
                 Spacer(GlanceModifier.defaultWeight())
                 trailing()
@@ -306,6 +416,7 @@ private fun Curve(values: List<Float?>, width: Dp, height: Dp, color: Int, fill:
         values, (width.value * density).toInt(), (height.value * density).toInt(), color, fill,
         strokePx = 2f * density, curveFraction = 0.55f,
         labelPx = if (labels) 7.5f * metrics.scaledDensity else 0f,
+        cardColor = LocalStyle.current.graphCard, dashColor = LocalStyle.current.graphDash, labelColor = LocalStyle.current.graphLabel,
     )
     Image(
         provider = ImageProvider(bmp),
@@ -340,8 +451,98 @@ class RefreshAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         PvCache(context).setSyncing(true)
         Widgets.updateAll(context)
+        // Tipp aufs Widget zählt als Nutzeraktion: Live-Modus darf hier (wieder) starten
+        LiveService.ensure(context)
         SyncScheduler.syncNow(context)
     }
+}
+
+/**
+ * „Jetzt“ 2×2: Ampel, ob sich Verbraucher gerade lohnen, dazu Autarkie und Eigenverbrauch von heute als Ringe.
+ * Tipp auf die Ampel aktualisiert.
+ */
+class NowWidget : CacheWidget() {
+    override val breakpoints = setOf(DpSize(110.dp, 110.dp), DpSize(110.dp, SMALL_FULL))
+
+    @Composable
+    override fun Body(s: PvSnapshot) {
+        val st = LocalStyle.current
+        val cfg = LocalCfg.current
+        val density = LocalContext.current.resources.displayMetrics.density
+        val v = s.values
+        val amp = Surplus.ampel(v?.pvPowerW, v?.loadPowerW, cfg.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
+        val (color, _) = ampelLabel(amp.ampel, amp.surplusW)
+        val headline = when (amp.ampel) {
+            Ampel.GRUEN -> "Strom übrig"
+            Ampel.GELB -> "Wenig übrig"
+            Ampel.ROT -> "Kein Überschuss"
+            Ampel.GRAU -> "Nicht aktuell"
+        }
+        val sub = when (amp.ampel) {
+            Ampel.GRUEN, Ampel.GELB -> "${Format.powerShort(amp.surplusW)} Überschuss"
+            Ampel.ROT -> "${Format.powerShort(amp.surplusW?.let { -it })} Bezug"
+            Ampel.GRAU -> "Ampel antippen zum Aktualisieren"
+        }
+        val headColor = if (st.dark) color else Color(red = color.red * 0.62f, green = color.green * 0.62f, blue = color.blue * 0.62f, alpha = 1f)
+        val lit = when (amp.ampel) { Ampel.ROT -> 0; Ampel.GELB -> 1; Ampel.GRUEN -> 2; Ampel.GRAU -> -1 }
+        val (stand, standColor) = standLine(s)
+        // Ringe so groß wie Platz ist (Breite: zwei nebeneinander, Höhe: unter dem Text)
+        val ring = minOf((realWidth() - 36.dp - 12.dp) / 2, realHeight() - 118.dp).coerceIn(36.dp, 72.dp)
+        // Texte verkleinern statt abschneiden (große Systemschrift, schmale Widgets)
+        val inner = realWidth() - 36.dp
+        // beide Ringbeschriftungen gleich groß, bemessen am längeren Wort
+        val labelSp = fitSp("Eigenverbr.", (inner - 12.dp) / 2, 10f)
+        Card(compact = false) {
+            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Column(GlanceModifier.defaultWeight()) {
+                    Text("Jetzt", style = TextStyle(color = st.title, fontSize = 13.sp), maxLines = 1)
+                    Text(stand, style = TextStyle(color = standColor, fontSize = 11.sp), maxLines = 1)
+                }
+                Image(
+                    provider = ImageProvider(WidgetGraphics.trafficLight(lit, (16 * density).toInt(), (44 * density).toInt(), st.housing)),
+                    contentDescription = "Ampel: $headline, tippen zum Aktualisieren",
+                    modifier = GlanceModifier.size(16.dp, 44.dp).clickable(actionRunCallback<RefreshAction>()),
+                )
+            }
+            Text(headline, style = TextStyle(color = ColorProvider(headColor), fontSize = fitSp(headline, inner, 12f, bold = true), fontWeight = FontWeight.Bold), maxLines = 1)
+            Text(sub, style = TextStyle(color = st.label, fontSize = fitSp(sub, inner, 10f)), maxLines = 1)
+            Spacer(GlanceModifier.defaultWeight())
+            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                RingColumn(Quotas.autarky(v?.consumptionTodayKwh, v?.gridBuyTodayKwh), "Autarkie", ring, density, labelSp)
+                Spacer(GlanceModifier.width(12.dp))
+                RingColumn(Quotas.selfConsumption(v?.dailyYieldKwh, v?.feedInTodayKwh), "Eigenverbr.", ring, density, labelSp)
+            }
+        }
+    }
+
+    @Composable
+    private fun androidx.glance.layout.RowScope.RingColumn(pct: Double?, label: String, size: Dp, density: Float, labelSp: TextUnit) {
+        val st = LocalStyle.current
+        Column(GlanceModifier.defaultWeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(
+                provider = ImageProvider(WidgetGraphics.ring(pct, (size.value * density).toInt(), st.accent, st.ringTrack, st.ringText)),
+                contentDescription = "$label ${Format.percent(pct)}",
+                modifier = GlanceModifier.size(size),
+            )
+            Text(label, style = TextStyle(color = st.label, fontSize = labelSp), maxLines = 1)
+        }
+    }
+
+    /**
+     * Schriftgröße, bei der [text] in [width] passt: höchstens [maxSp], kleiner nur wenn nötig.
+     * Berücksichtigt die Systemschriftgröße (fontScale), damit nichts mit „…“ abgeschnitten wird.
+     */
+    @Composable
+    private fun fitSp(text: String, width: Dp, maxSp: Float, bold: Boolean = false): TextUnit {
+        val scale = LocalContext.current.resources.configuration.fontScale.coerceAtLeast(0.5f)
+        val em = if (bold) 0.62f else 0.56f          // mittlere Zeichenbreite (großzügig geschätzt)
+        val fitting = width.value / (text.length.coerceAtLeast(1) * em) / scale
+        return minOf(maxSp, fitting).coerceAtLeast(7f).sp
+    }
+}
+
+class NowWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = NowWidget()
 }
 
 class SmallWidgetReceiver : GlanceAppWidgetReceiver() {

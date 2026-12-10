@@ -118,6 +118,31 @@ object RealtimeParser {
         }
     }
 
+    /** Punkte für die Tagessummen vergangener Tage (Wh): Ertrag, Hausverbrauch, Einspeisung, Netzbezug. */
+    val DAY_TOTAL_POINTS = listOf("83022", "83118", "83072", "83102")
+
+    /**
+     * Tagessummen aus getPowerStationPointMinuteDataList (Fenster am Tagesende).
+     * Je Punkt zählt der letzte Wert im Fenster, weil die Zähler über den Tag nur steigen.
+     * Rückgabe in kWh; null, wenn keine Werte geliefert wurden.
+     */
+    fun parseDayTotals(resultData: JsonObject): de.isolarwidget.logic.DayEnergy {
+        val last = HashMap<String, Pair<String, Double>>()
+        resultData.filterKeys { it != "point_dict" }.values.forEach { series ->
+            (series as? JsonArray)?.forEach { frame ->
+                val f = frame as? JsonObject ?: return@forEach
+                val ts = f.str("time_stamp") ?: ""
+                DAY_TOTAL_POINTS.forEach { id ->
+                    val v = f.num("p$id") ?: return@forEach
+                    val prev = last[id]
+                    if (prev == null || ts >= prev.first) last[id] = ts to v
+                }
+            }
+        }
+        fun kwh(id: String) = last[id]?.second?.div(1000.0)
+        return de.isolarwidget.logic.DayEnergy(kwh("83022"), kwh("83118"), kwh("83072"), kwh("83102"))
+    }
+
     /** Einträge sind entweder flach {ps_id, p83022, ...} oder unter "device_point" verschachtelt. */
     private fun JsonElement.asPointMap(): JsonObject? {
         val o = this as? JsonObject ?: return null

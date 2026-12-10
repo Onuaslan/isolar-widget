@@ -19,7 +19,10 @@ import de.isolarwidget.data.cache.DayCurve
 import de.isolarwidget.data.cache.PvSnapshot
 import de.isolarwidget.data.cache.PvValues
 import de.isolarwidget.data.cache.SyncStatus
+import de.isolarwidget.settings.Settings
+import de.isolarwidget.settings.ThemeMode
 import de.isolarwidget.ui.widget.CacheWidget
+import de.isolarwidget.ui.widget.NowWidget
 import de.isolarwidget.ui.widget.SmallWidget
 import de.isolarwidget.ui.widget.WideWidget
 import kotlinx.coroutines.runBlocking
@@ -42,8 +45,8 @@ class WidgetLayoutPreviewTest {
 
     private val snap = PvSnapshot(
         values = PvValues(
-            pvPowerW = 2140.0, batterySocPct = 62.0, gridPowerW = null, dailyYieldKwh = 5.43,
-            loadPowerW = 1080.0, consumptionTodayKwh = 14.2,
+            pvPowerW = 2800.0, batterySocPct = 78.0, gridPowerW = -1900.0, dailyYieldKwh = 5.43,
+            loadPowerW = 606.0, consumptionTodayKwh = 14.2, gridBuyTodayKwh = 2.56, feedInTodayKwh = 0.49,
         ),
         lastUpdatedEpochMs = System.currentTimeMillis(), lastAttemptEpochMs = null,
         status = SyncStatus.OK, message = null, syncing = false,
@@ -54,24 +57,27 @@ class WidgetLayoutPreviewTest {
         ),
     )
 
-    private class Fixed(val w: CacheWidget, val s: PvSnapshot) : GlanceAppWidget() {
+    private class Fixed(val w: CacheWidget, val s: PvSnapshot, val cfg: Settings) : GlanceAppWidget() {
         override val sizeMode = SizeMode.Single
         override suspend fun provideGlance(context: android.content.Context, id: GlanceId) {
-            provideContent { w.Content(s) }
+            provideContent { w.Content(s, cfg) }
         }
     }
 
     /** Fehler landen als Text neben den Bildern, damit man sie im Branch "previews" sieht. */
-    private fun render(name: String, widget: CacheWidget, stage: DpSize, real: DpSize) {
+    private fun render(
+        name: String, widget: CacheWidget, stage: DpSize, real: DpSize,
+        s: PvSnapshot = snap, cfg: Settings = Settings(),
+    ) {
         try {
-            doRender(name, widget, stage, real)
+            doRender(name, widget, stage, real, s, cfg)
         } catch (t: Throwable) {
             File(out, name.replace(".png", "_fehler.txt")).writeText(t.stackTraceToString())
             throw t
         }
     }
 
-    private fun doRender(name: String, widget: CacheWidget, stage: DpSize, real: DpSize) = runBlocking {
+    private fun doRender(name: String, widget: CacheWidget, stage: DpSize, real: DpSize, s: PvSnapshot, cfg: Settings) = runBlocking {
         val ctx = RuntimeEnvironment.getApplication()
         val opts = Bundle().apply {
             putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, real.width.value.toInt())
@@ -79,7 +85,7 @@ class WidgetLayoutPreviewTest {
             putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, real.height.value.toInt())
             putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, real.height.value.toInt())
         }
-        val rv = Fixed(widget, snap).compose(ctx, options = opts, size = stage)
+        val rv = Fixed(widget, s, cfg).compose(ctx, options = opts, size = stage)
         val d = ctx.resources.displayMetrics.density
         val wPx = (real.width.value * d).toInt(); val hPx = (real.height.value * d).toInt()
         val parent = FrameLayout(ctx)
@@ -97,4 +103,14 @@ class WidgetLayoutPreviewTest {
     @Test fun wideOneRow() = render("widget_wide_4x1.png", WideWidget(), DpSize(250.dp, 40.dp), DpSize(345.dp, 72.dp))
     @Test fun wideCompact() = render("widget_wide_compact.png", WideWidget(), DpSize(250.dp, 100.dp), DpSize(600.dp, 175.dp))
     @Test fun small() = render("widget_small.png", SmallWidget(), DpSize(110.dp, 172.dp), DpSize(170.dp, 187.dp))
+
+    // ---- neue Funktionen ----
+    private fun aged(min: Int) = snap.copy(lastUpdatedEpochMs = System.currentTimeMillis() - min * 60_000L)
+
+    @Test fun now() = render("widget_now.png", NowWidget(), DpSize(110.dp, 172.dp), DpSize(170.dp, 187.dp))
+    @Test fun nowStale() = render("widget_now_grau.png", NowWidget(), DpSize(110.dp, 172.dp), DpSize(170.dp, 187.dp), aged(20))
+    @Test fun smallAlt() = render("widget_small_alt.png", SmallWidget(), DpSize(110.dp, 172.dp), DpSize(170.dp, 187.dp), aged(60))
+    @Test fun smallOffline() = render("widget_small_offline.png", SmallWidget(), DpSize(110.dp, 172.dp), DpSize(170.dp, 187.dp), aged(200))
+    @Test fun wideLight() = render("widget_wide_hell.png", WideWidget(), DpSize(250.dp, 162.dp), DpSize(345.dp, 187.dp), cfg = Settings(theme = ThemeMode.HELL))
+    @Test fun nowLight() = render("widget_now_hell.png", NowWidget(), DpSize(110.dp, 172.dp), DpSize(170.dp, 187.dp), cfg = Settings(theme = ThemeMode.HELL))
 }

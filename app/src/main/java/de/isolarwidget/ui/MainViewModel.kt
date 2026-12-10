@@ -9,6 +9,11 @@ import de.isolarwidget.data.PvRepository
 import de.isolarwidget.data.api.Region
 import de.isolarwidget.data.auth.AppCredentials
 import de.isolarwidget.data.cache.PvSnapshot
+import de.isolarwidget.live.LiveService
+import de.isolarwidget.logic.DayEnergy
+import de.isolarwidget.settings.AppSettings
+import de.isolarwidget.settings.Settings
+import java.time.LocalDate
 import de.isolarwidget.ui.widget.Widgets
 import de.isolarwidget.worker.SyncScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +46,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val snapshot: StateFlow<PvSnapshot> =
         repo.cache.snapshot.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PvSnapshot.EMPTY)
+
+    private val settingsStore = AppSettings.get(app)
+
+    /** Einstellungen (Hinweise, Live-Modus, Preise, Darstellung). */
+    val settings: StateFlow<Settings> =
+        settingsStore.flow.stateIn(viewModelScope, SharingStarted.Eagerly, Settings())
+
+    /** Tageswerte vergangener Tage für Woche/Monat/Jahr und Ersparnis. */
+    val history: StateFlow<Map<LocalDate, DayEnergy>> = repo.history.days
+
+    fun updateSettings(transform: (Settings) -> Settings) = viewModelScope.launch {
+        val before = settingsStore.current()
+        settingsStore.update(transform)
+        val after = settingsStore.current()
+        if (before.liveMode != after.liveMode) {
+            if (after.liveMode) LiveService.ensure(getApplication()) else LiveService.stop(getApplication())
+        }
+        Widgets.updateAll(getApplication())
+    }
+
+    /** App im Vordergrund: Live-Modus starten (aus dem Vordergrund immer erlaubt). */
+    fun onForeground() {
+        LiveService.ensure(getApplication())
+    }
 
     private fun initialState(): UiState {
         val c = repo.store.credentials
@@ -102,6 +131,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         repo.selectPlant(plant)
         _ui.update { it.copy(selectedPlantName = plant.name, message = "Anlage gespeichert, Widget kann jetzt hinzugefügt werden") }
         SyncScheduler.schedulePeriodic(getApplication())
+        LiveService.ensure(getApplication())
         syncNow()
     }
 
@@ -126,6 +156,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun logout() = viewModelScope.launch {
         repo.logout()
         SyncScheduler.cancelAll(getApplication())
+        LiveService.stop(getApplication())
         repo.cache.clear()
         Widgets.updateAll(getApplication())
         _ui.value = initialState().copy(message = "Abgemeldet")
