@@ -14,10 +14,15 @@ import androidx.core.graphics.ColorUtils
 /** Zeichnet Grafiken als Bitmap, weil Glance-Widgets keine Canvas-Zeichnung unterstützen. */
 object WidgetGraphics {
 
-    const val ORANGE = 0xFFF39C12.toInt()
-    const val BLUE = 0xFF3D7BF7.toInt()
-    private const val DASH = 0xFFD5D8DC.toInt()
-    private const val LABEL = 0xFF7A828C.toInt()
+    const val ORANGE = 0xFFF4A24C.toInt()
+    const val TURQUOISE = 0xFF86D8C3.toInt()
+    private const val DASH = 0xFF3B4A4E.toInt()
+    private const val LABEL = 0xFF8B989B.toInt()
+    /** Kartenfarbe hinter Beschriftungen und im Endpunkt (mittlerer Ton des Widget-Hintergrunds). */
+    private const val CARD = 0xFF222E32.toInt()
+    private const val GRAD_START = 0xFF7FD6C2.toInt()
+    private const val GRAD_MID = 0xFFF4C45C.toInt()
+    private const val GRAD_END = 0xFFEE7448.toInt()
 
     /** Kreispfeil zum Aktualisieren (ca. 300° Bogen mit Pfeilspitze). */
     fun refresh(sizePx: Int, color: Int): Bitmap {
@@ -66,7 +71,8 @@ object WidgetGraphics {
         val w = widthPx.coerceAtLeast(10); val h = heightPx.coerceAtLeast(10)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        val baseY = h - strokePx
+        // Mit Endpunkt Abstand nach unten, damit der Kreis bei 0 W nicht abgeschnitten wird
+        val baseY = h - if (labelPx > 0f) strokePx * 2.4f else strokePx
 
         val dash = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; this.color = DASH; strokeWidth = strokePx / 2
@@ -136,7 +142,7 @@ object WidgetGraphics {
         // Punkt am Kurvenende
         val (ex, ey) = pts.last()
         c.drawCircle(ex, ey, strokePx * 1.4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
-        c.drawCircle(ex, ey, strokePx * 0.6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = 0xFFFFFFFF.toInt() })
+        c.drawCircle(ex, ey, strokePx * 0.6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = CARD })
 
         // Aktueller Wert: rechts vom Punkt, sonst (zu wenig Platz) darüber
         val nowText = watt(values[idx.last()]!!)
@@ -149,9 +155,9 @@ object WidgetGraphics {
             nyTop = ey - strokePx * 2 - textH
         }
         nyTop = nyTop.coerceIn(0f, h - textH)
-        // Weißer Hintergrund, damit die gestrichelte Linie die Zahl nicht kreuzt
+        // Hintergrund in Kartenfarbe, damit die gestrichelte Linie die Zahl nicht kreuzt
         val nowBox = RectF(nx - strokePx * 0.5f, nyTop, nx + nowW + strokePx * 0.5f, nyTop + textH)
-        c.drawRect(nowBox, Paint().apply { this.color = 0xFFFFFFFF.toInt() })
+        c.drawRect(nowBox, Paint().apply { this.color = CARD })
         c.drawText(nowText, nx, nyTop - fm.ascent, nowPaint)
 
         // Spitzenwert: zentriert über dem höchsten Punkt (nicht, wenn er der aktuelle ist)
@@ -173,7 +179,7 @@ object WidgetGraphics {
         else -> String.format(java.util.Locale.GERMANY, "%.0f W", w.coerceAtLeast(0f))
     }
 
-    /** Batterie-Symbol mit Füllstand: grün ≥ 30 %, orange ≥ 15 %, sonst rot; grau ohne Wert. */
+    /** Batterie-Symbol mit Füllstand: türkis mit Verlauf ≥ 30 %, orange ≥ 15 %, sonst rot; grau ohne Wert. */
     fun battery(socPct: Double?, widthPx: Int, heightPx: Int, vertical: Boolean = false): Bitmap {
         if (vertical) {
             // Horizontal zeichnen und um 90° drehen (Pol nach oben)
@@ -189,10 +195,10 @@ object WidgetGraphics {
         val body = RectF(stroke / 2, stroke / 2, w - capW - stroke / 2, h - stroke / 2)
         val r = h * 0.22f
         val color = when {
-            socPct == null -> 0xFFB0B4B9.toInt()
-            socPct >= 30 -> 0xFF2ECC71.toInt()
+            socPct == null -> 0xFF6E7B7E.toInt()
+            socPct >= 30 -> TURQUOISE
             socPct >= 15 -> ORANGE
-            else -> 0xFFE74C3C.toInt()
+            else -> 0xFFF08B74.toInt()
         }
         c.drawRoundRect(body, r, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; strokeWidth = stroke; this.color = color
@@ -200,7 +206,14 @@ object WidgetGraphics {
         val pad = stroke * 1.6f
         val frac = ((socPct ?: 0.0) / 100.0).coerceIn(0.0, 1.0).toFloat()
         val inner = RectF(body.left + pad, body.top + pad, body.left + pad + (body.width() - 2 * pad) * frac, body.bottom - pad)
-        if (frac > 0f) c.drawRoundRect(inner, r / 2, r / 2, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
+        // Füllung im Verlauf türkis → gelb → orange (wie App), bei niedrigem Stand in Warnfarbe
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            if (socPct != null && socPct >= 30) {
+                shader = LinearGradient(body.left, 0f, body.right, 0f,
+                    intArrayOf(GRAD_START, GRAD_MID, GRAD_END), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+            } else this.color = color
+        }
+        if (frac > 0f) c.drawRoundRect(inner, r / 2, r / 2, fillPaint)
         c.drawRoundRect(RectF(w - capW, h * 0.32f, w.toFloat(), h * 0.68f), capW / 2, capW / 2,
             Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
         return bmp
