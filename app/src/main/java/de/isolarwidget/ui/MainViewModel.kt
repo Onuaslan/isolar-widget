@@ -101,7 +101,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (before.notify.full && !after.notify.full) { nm.cancel(Notifier.ID_FULL); settingsStore.markDismissed("full") }
         if (before.notify.low && !after.notify.low) { nm.cancel(Notifier.ID_LOW); settingsStore.markDismissed("low") }
         if (before.notify.surplus && !after.notify.surplus) { nm.cancel(Notifier.ID_SURPLUS); settingsStore.markDismissed("surplus") }
-        if (before.liveMode != after.liveMode) {
+        if (before.liveMode != after.liveMode || before.liveNotification != after.liveNotification) {
             if (after.liveMode) LiveService.ensure(getApplication()) else LiveService.stop(getApplication())
         }
         Widgets.updateAll(getApplication())

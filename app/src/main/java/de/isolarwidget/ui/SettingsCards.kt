@@ -47,10 +47,13 @@ import java.util.Locale
 private val DATE = DateTimeFormatter.ofPattern("dd.MM.yyyy")
 
 @Composable
-private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit, divider: Boolean = true) {
+private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit, divider: Boolean = true, sub: String? = null) {
     if (divider) HorizontalDivider(color = Pv.CardBorder)
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = TextStyle(color = Pv.Text, fontSize = 16.sp), modifier = Modifier.weight(1f))
+        androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+            Text(label, style = TextStyle(color = Pv.Text, fontSize = 16.sp))
+            if (sub != null) Text(sub, style = TextStyle(color = Pv.Sub, fontSize = 13.sp))
+        }
         Switch(
             checked = checked, onCheckedChange = onChange,
             colors = SwitchDefaults.colors(checkedTrackColor = Pv.Turquoise, checkedThumbColor = Color.White),
@@ -87,7 +90,11 @@ fun NotificationsCard(cfg: Settings, update: ((Settings) -> Settings) -> Unit) {
     PvCard {
         CardTitle("Benachrichtigungen")
         Spacer8()
-        SettingSwitch("Akku voll", n.full, { v -> update { it.copy(notify = it.notify.copy(full = v)) } }, divider = false)
+        SettingSwitch(
+            "Daueranzeige mit PV-Werten", cfg.liveNotification, { v -> update { it.copy(liveNotification = v) } },
+            divider = false, sub = "„PV 2,8 kW · Haus 606 W · Akku 78 %“ + Ampel",
+        )
+        SettingSwitch("Akku voll", n.full, { v -> update { it.copy(notify = it.notify.copy(full = v)) } })
         SettingChoice("Ab Ladestand", n.fullSoc, listOf(90, 95, 98, 100), { "$it %" }, { v -> update { it.copy(notify = it.notify.copy(fullSoc = v)) } }, n.full)
         SettingSwitch("Akku fast leer", n.low, { v -> update { it.copy(notify = it.notify.copy(low = v)) } })
         SettingChoice("Unter Ladestand", n.lowSoc, listOf(5, 10, 15, 20, 25, 30), { "$it %" }, { v -> update { it.copy(notify = it.notify.copy(lowSoc = v)) } }, n.low)
@@ -96,8 +103,32 @@ fun NotificationsCard(cfg: Settings, update: ((Settings) -> Settings) -> Unit) {
         SettingChoice("mindestens", n.surplusMinutes, listOf(5, 10, 15, 20, 30), { "$it min lang" }, { v -> update { it.copy(notify = it.notify.copy(surplusMinutes = v)) } }, n.surplus)
         SettingSwitch("Nachtruhe 22–7 Uhr", n.quietHours, { v -> update { it.copy(notify = it.notify.copy(quietHours = v)) } })
         Text(
-            if (cfg.liveMode) "Im Live-Modus prüft die App tagsüber alle 5 Minuten. Ein Hinweis verschwindet von selbst, sobald der Anlass vorbei ist."
-            else "Ohne Live-Modus prüft die App nur alle 15–30 Minuten. Hinweise können dann verspätet kommen.",
+            "Alles aus = keine Meldungen mehr. Der Live-Abruf alle 5 Minuten läuft trotzdem weiter, nur ohne Daueranzeige. " +
+                "Bereits sichtbare Hinweise verschwinden sofort beim Ausschalten." +
+                if (cfg.liveMode) "" else " Ohne Live-Modus prüft die App nur alle 15–30 Minuten, Hinweise können dann verspätet kommen.",
+            style = TextStyle(color = Pv.Sub, fontSize = 13.sp), modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+// ---------------- WP Control ----------------
+
+@Composable
+fun WpControlCard(cfg: Settings, installed: Boolean, update: ((Settings) -> Settings) -> Unit) {
+    PvCard {
+        CardTitle("WP Control (Wärmepumpe)")
+        Spacer8()
+        SettingSwitch(
+            "PV-Werte an WP Control senden", cfg.heatPumpLink, { v -> update { it.copy(heatPumpLink = v) } },
+            divider = false, sub = "für „PV-Überschuss → Warmwasser“",
+        )
+        Text(
+            if (installed) "● WP Control ist installiert" else "● WP Control ist nicht installiert",
+            style = TextStyle(color = if (installed) Pv.Green else Pv.Sub, fontSize = 13.sp), modifier = Modifier.padding(top = 4.dp),
+        )
+        Text(
+            "Nach jedem Abruf bekommt WP Control Netz, Batterie, PV-Leistung und Ladestand. Ob Warmwasser startet, " +
+                "stellst du in WP Control ein. Aus = PV Control schickt nichts mehr.",
             style = TextStyle(color = Pv.Sub, fontSize = 13.sp), modifier = Modifier.padding(top = 6.dp),
         )
     }
@@ -113,10 +144,10 @@ fun LiveCard(cfg: Settings, update: ((Settings) -> Settings) -> Unit, openBatter
     PvCard {
         CardTitle("Live-Modus")
         Spacer8()
-        SettingSwitch("Alle 5 min abrufen + Daueranzeige", cfg.liveMode, { v -> update { it.copy(liveMode = v) } }, divider = false)
+        SettingSwitch("Alle 5 min abrufen", cfg.liveMode, { v -> update { it.copy(liveMode = v) } }, divider = false)
         Text(
             "Solange die Anlage erzeugt, holt die App alle 5 Minuten neue Werte (sonst alle 15, nachts alle 30 Minuten). " +
-                "Eine stille Anzeige zeigt den aktuellen Wert, auch auf dem Sperrbildschirm.",
+                "Die stille Daueranzeige mit dem aktuellen Wert schaltest du unter Benachrichtigungen ein oder aus.",
             style = TextStyle(color = Pv.Sub, fontSize = 13.sp),
         )
         Text(

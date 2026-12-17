@@ -2,6 +2,7 @@ package de.isolarwidget.link
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import de.isolarwidget.data.cache.PvValues
 
 /**
@@ -13,6 +14,11 @@ import de.isolarwidget.data.cache.PvValues
 object HeatPumpLink {
     const val ACTION = "de.onur.aquarea.PV_UPDATE"
     private val PACKAGES = listOf("de.onur.aquarea.widget", "com.lwp.meineapp")
+
+    /** Ist eine der beiden WP-Control-Varianten installiert? */
+    fun isInstalled(context: Context): Boolean = PACKAGES.any { pkg ->
+        runCatching { context.packageManager.getPackageInfo(pkg, 0); true }.getOrDefault(false)
+    }
 
     fun send(context: Context, values: PvValues, timeMs: Long = System.currentTimeMillis()) {
         val grid = values.gridPowerW ?: return

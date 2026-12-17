@@ -30,7 +30,7 @@ object SyncRunner {
         var ok = false
         try {
             // Werte auch an WP Control (Wärmepumpe) geben: PV-Überschuss → Warmwasser
-            ok = repo.sync().onSuccess { HeatPumpLink.send(app, it) }.isSuccess
+            ok = repo.sync().onSuccess { if (settings.current().heatPumpLink) HeatPumpLink.send(app, it) }.isSuccess
         } finally {
             repo.cache.setSyncing(false)
             Widgets.updateAll(app)

@@ -215,6 +215,7 @@ class MainActivity : ComponentActivity() {
                             }
                             LiveCard(cfg, { t -> askPermission(); update(t) }, ::openAppSettings)
                             NotificationsCard(cfg) { t -> askPermission(); update(t) }
+                            WpControlCard(cfg, remember { de.isolarwidget.link.HeatPumpLink.isInstalled(this@MainActivity) }, update)
                             ForecastSettingsCard(cfg, update, usePhoneLocation, locationMessage)
                             PricesCard(cfg, update)
                             AppearanceCard(cfg, update)
