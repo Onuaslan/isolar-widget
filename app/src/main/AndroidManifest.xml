@@ -6,6 +6,9 @@
 
     <!-- Nötig ab Android 11, um die iSolarCloud-App unter den installierten Apps zu finden -->
     <queries>
+        <!-- WP Control (Wärmepumpe) bekommt die PV-Werte per Broadcast -->
+        <package android:name="de.onur.aquarea.widget" />
+        <package android:name="com.lwp.meineapp" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
