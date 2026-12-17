@@ -272,12 +272,16 @@ private fun MiddleBlock(s: PvSnapshot) {
                 val col = levelColor(rec.level)
                 Spacer(GlanceModifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val icon = if (rec.chancePct != null) 34.dp else 26.dp
                     Image(
-                        provider = ImageProvider(WidgetGraphics.weather(rec.level.ordinal, (26 * density).toInt(), col.toArgbInt())),
-                        contentDescription = null, modifier = GlanceModifier.size(26.dp),
+                        provider = ImageProvider(
+                            if (rec.chancePct != null) WidgetGraphics.ring(rec.chancePct.toDouble(), (34 * density).toInt(), intArrayOf(col.toArgbInt()), st.ringTrack, st.ringText)
+                            else WidgetGraphics.weather(rec.level.ordinal, (26 * density).toInt(), col.toArgbInt()),
+                        ),
+                        contentDescription = rec.chancePct?.let { "Wasch-Chance $it Prozent" }, modifier = GlanceModifier.size(icon),
                     )
                     Spacer(GlanceModifier.width(6.dp))
-                    val textW = leftW - 32.dp
+                    val textW = leftW - icon - 6.dp
                     Column {
                         Text(rec.headline, style = TextStyle(color = ColorProvider(col), fontSize = fitSp(longestOfTwoLines(rec.headline), textW, 14f, bold = true), fontWeight = FontWeight.Bold), maxLines = 2)
                         Text(rec.sub, style = TextStyle(color = st.label, fontSize = fitSp(longestOfTwoLines(rec.sub), textW, 9f)), maxLines = 2)

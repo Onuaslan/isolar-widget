@@ -10,6 +10,7 @@ import de.isolarwidget.data.api.Region
 import de.isolarwidget.data.auth.AppCredentials
 import de.isolarwidget.data.cache.PvSnapshot
 import de.isolarwidget.live.LiveService
+import de.isolarwidget.live.Notifier
 import de.isolarwidget.logic.DayEnergy
 import de.isolarwidget.settings.AppSettings
 import de.isolarwidget.settings.Settings
@@ -95,7 +96,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         settingsStore.update(transform)
         val after = settingsStore.current()
         if (before.forecast != after.forecast) refreshForecast(force = false)
-        if (before.liveMode != after.liveMode) {
+        // Ausgeschaltete Hinweise sofort wegräumen, nicht erst beim nächsten Abruf
+        val nm = androidx.core.app.NotificationManagerCompat.from(getApplication<Application>())
+        if (before.notify.full && !after.notify.full) { nm.cancel(Notifier.ID_FULL); settingsStore.markDismissed("full") }
+        if (before.notify.low && !after.notify.low) { nm.cancel(Notifier.ID_LOW); settingsStore.markDismissed("low") }
+        if (before.notify.surplus && !after.notify.surplus) { nm.cancel(Notifier.ID_SURPLUS); settingsStore.markDismissed("surplus") }
+        if (before.liveMode != after.liveMode || before.liveNotification != after.liveNotification) {
             if (after.liveMode) LiveService.ensure(getApplication()) else LiveService.stop(getApplication())
         }
         Widgets.updateAll(getApplication())

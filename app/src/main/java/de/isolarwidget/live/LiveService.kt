@@ -123,8 +123,16 @@ class LiveService : Service() {
         fun ensure(context: Context) {
             val app = context.applicationContext
             if (!PvRepository.get(app).isConfigured) return
-            val live = runBlocking { AppSettings.get(app).current().liveMode }
-            if (!live) { stop(app); return }
+            val cfg = runBlocking { AppSettings.get(app).current() }
+            if (!cfg.liveMode) { stop(app); return }
+            if (!cfg.liveNotification) {
+                // Live-Abruf ohne Daueranzeige: kein Vordergrunddienst, nur der Wecker (→ WorkManager)
+                if (running) runCatching { app.startService(Intent(app, LiveService::class.java).setAction(ACTION_STOP)) }
+                val snap = runBlocking { PvRepository.get(app).cache.current() }
+                val age = System.currentTimeMillis() - (snap.lastAttemptEpochMs ?: 0L)
+                scheduleNext(app, intervalMs(snap) - age)
+                return
+            }
             try {
                 ContextCompat.startForegroundService(app, Intent(app, LiveService::class.java))
             } catch (t: Throwable) {

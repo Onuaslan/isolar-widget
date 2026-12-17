@@ -53,6 +53,10 @@ data class ForecastConfig(
 
 data class Settings(
     val liveMode: Boolean = true,
+    /** Stille Daueranzeige mit PV-Werten (nur im Live-Modus). */
+    val liveNotification: Boolean = true,
+    /** PV-Werte an WP Control (Wärmepumpe) schicken. */
+    val heatPumpLink: Boolean = true,
     val notify: NotifyConfig = NotifyConfig(),
     val ampelInWidget: Boolean = true,
     val ampelGreenW: Int = 1500,
@@ -80,6 +84,8 @@ class AppSettings(context: Context) {
     suspend fun update(transform: (Settings) -> Settings) = store.edit { p ->
         val n = transform(p.toSettings())
         p[LIVE] = n.liveMode
+        p[LIVE_NOTIF] = n.liveNotification
+        p[HEAT_PUMP] = n.heatPumpLink
         p[N_FULL] = n.notify.full; p[N_FULL_SOC] = n.notify.fullSoc
         p[N_LOW] = n.notify.low; p[N_LOW_SOC] = n.notify.lowSoc
         p[N_SURPLUS] = n.notify.surplus; p[N_SURPLUS_W] = n.notify.surplusW; p[N_SURPLUS_MIN] = n.notify.surplusMinutes
@@ -136,6 +142,8 @@ class AppSettings(context: Context) {
         val d = Settings()
         return Settings(
             liveMode = this[LIVE] ?: d.liveMode,
+            liveNotification = this[LIVE_NOTIF] ?: d.liveNotification,
+            heatPumpLink = this[HEAT_PUMP] ?: d.heatPumpLink,
             notify = NotifyConfig(
                 full = this[N_FULL] ?: d.notify.full, fullSoc = this[N_FULL_SOC] ?: d.notify.fullSoc,
                 low = this[N_LOW] ?: d.notify.low, lowSoc = this[N_LOW_SOC] ?: d.notify.lowSoc,
@@ -180,6 +188,8 @@ class AppSettings(context: Context) {
         }
 
         private val LIVE = booleanPreferencesKey("live_mode")
+        private val LIVE_NOTIF = booleanPreferencesKey("live_notification")
+        private val HEAT_PUMP = booleanPreferencesKey("heat_pump_link")
         private val N_FULL = booleanPreferencesKey("n_full")
         private val N_FULL_SOC = intPreferencesKey("n_full_soc")
         private val N_LOW = booleanPreferencesKey("n_low")
