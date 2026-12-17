@@ -31,15 +31,16 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
-        // Play-Upload-Schlüssel aus den Repo-Secrets (SIGNING_KEYSTORE_B64 / SIGNING_PASSWORD, Alias "isolar").
-        // Ohne Secrets wird das Release mit dem Debug-Key signiert und muss vor dem Play-Upload neu signiert werden.
-        val uploadKeystore = System.getenv("SIGNING_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
+        // Play-Upload-Schlüssel (in Play hinterlegt, SHA1 66:A7:5F:…:E3:F3) kommt nur aus den Repo-Secrets
+        // UPLOAD_KEYSTORE_BASE64 / UPLOAD_KEYSTORE_PASSWORD / UPLOAD_KEY_ALIAS / UPLOAD_KEY_PASSWORD.
+        // Ohne Secrets wird das Release mit dem Debug-Key signiert und ist nicht für Play geeignet.
+        val uploadKeystore = System.getenv("UPLOAD_KEYSTORE_FILE")?.let { file(it) }?.takeIf { it.exists() }
         if (uploadKeystore != null) {
             create("upload") {
                 storeFile = uploadKeystore
-                storePassword = System.getenv("SIGNING_PASSWORD")
-                keyAlias = "isolar"
-                keyPassword = System.getenv("SIGNING_PASSWORD")
+                storePassword = System.getenv("UPLOAD_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("UPLOAD_KEY_ALIAS")
+                keyPassword = System.getenv("UPLOAD_KEY_PASSWORD")
             }
         }
     }

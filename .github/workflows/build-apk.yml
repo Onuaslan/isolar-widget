@@ -53,19 +53,24 @@ jobs:
 
       - name: Play-Schlüssel bereitstellen
         env:
-          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          KEYSTORE_B64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/isolar.jks"
-            echo "SIGNING_KEYSTORE=$RUNNER_TEMP/isolar.jks" >> "$GITHUB_ENV"
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+            echo "UPLOAD_KEYSTORE_FILE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Upload-Key-Secrets fehlen – das AAB ist nur Debug-signiert."
           fi
 
       - name: Play-AAB bauen
         env:
-          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.UPLOAD_KEYSTORE_PASSWORD }}
+          UPLOAD_KEY_ALIAS: ${{ secrets.UPLOAD_KEY_ALIAS }}
+          UPLOAD_KEY_PASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
         run: |
           gradle :app:bundleRelease --no-daemon
           cp app/build/outputs/bundle/release/*.aab pv-widget-play.aab
+          keytool -printcert -jarfile pv-widget-play.aab | grep -E "Owner|SHA1"
 
       # Release "play-aab": AAB für den Play-Upload (auch von Branches, damit main unberührt bleibt).
       - name: Release "play-aab" aktualisieren
