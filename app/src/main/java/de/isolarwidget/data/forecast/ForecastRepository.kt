@@ -48,6 +48,8 @@ class ForecastRepository private constructor(context: Context) {
     private val file = File(context.filesDir, "forecast.csv")
     private val metaFile = File(context.filesDir, "forecast_meta.txt")
     private val history = HistoryStore.get(context)
+    /** Mittlere Einstrahlung im Mittagsfenster (W/m²) je Tag, wird zusammen mit [sun] gespeichert. */
+    @Volatile private var win: Map<LocalDate, Double> = emptyMap()
     private val _sun = MutableStateFlow(load())
     /** Einstrahlung aufs Dach je Tag in kWh/m². */
     val sun: StateFlow<Map<LocalDate, Double>> = _sun.asStateFlow()
@@ -62,14 +64,15 @@ class ForecastRepository private constructor(context: Context) {
         if (!cfg.enabled || !cfg.hasLocation) return
         val key = key(cfg)
         val (lastKey, lastMs) = meta()
-        if (!force && lastKey == key && lastMs != null && System.currentTimeMillis() - lastMs < REFRESH_MS) return
+        if (!force && win.isNotEmpty() && lastKey == key && lastMs != null && System.currentTimeMillis() - lastMs < REFRESH_MS) return
         runCatching { fetch(cfg) }
             .onSuccess { days ->
-                if (days.isEmpty()) return@onSuccess
+                if (days.first.isEmpty()) return@onSuccess
                 // Bei geändertem Dach/Standort alte Werte verwerfen, sonst lernt der Faktor falsch
                 val base = if (lastKey == key) _sun.value else emptyMap()
+                val baseWin = if (lastKey == key) win else emptyMap()
                 val cutoff = LocalDate.now().minusDays(KEEP_DAYS)
-                save((base + days).filterKeys { it >= cutoff })
+                save((base + days.first).filterKeys { it >= cutoff }, (baseWin + days.second).filterKeys { it >= cutoff })
                 metaFile.writeText("$key\n${System.currentTimeMillis()}")
             }
             .onFailure { Log.w("Forecast", "Abruf fehlgeschlagen: ${it.message}") }
@@ -89,7 +92,9 @@ class ForecastRepository private constructor(context: Context) {
         val days = (0L..2L).mapNotNull { i ->
             val d = today.plusDays(i)
             val s = sun[d] ?: return@mapNotNull null
-            DayForecast(d, s, factor?.let { it * s }, SunForecast.level(s, factor, consumption, cfg.strictness))
+            val pct = win[d]?.let { SunForecast.chance(it, SunForecast.thresholdW(factor, cfg.strictness)) }
+            val level = pct?.let(SunForecast::levelOf) ?: SunForecast.level(s, factor, consumption, cfg.strictness)
+            DayForecast(d, s, factor?.let { it * s }, level, pct)
         }
         return SunOutlook(days, factor, fetchedAtMs())
     }
@@ -97,15 +102,17 @@ class ForecastRepository private constructor(context: Context) {
     fun outlookFlow(cfg: Flow<ForecastConfig>): Flow<SunOutlook> =
         combine(cfg, sun, history.days) { c, s, h -> outlook(c, s, h) }
 
-    fun clear() { file.delete(); metaFile.delete(); _sun.value = emptyMap() }
+    fun clear() { file.delete(); metaFile.delete(); win = emptyMap(); _sun.value = emptyMap() }
 
-    private suspend fun fetch(cfg: ForecastConfig): Map<LocalDate, Double> = withContext(Dispatchers.IO) {
+    /** Tagessummen (kWh/m²) und Mittagsfenster (W/m²); Ost/West = Mittel beider Seiten. */
+    private suspend fun fetch(cfg: ForecastConfig): Pair<Map<LocalDate, Double>, Map<LocalDate, Double>> = withContext(Dispatchers.IO) {
         val lat = SunForecast.round2(cfg.lat!!); val lon = SunForecast.round2(cfg.lon!!)
         val perSide = cfg.effectiveRoof.azimuths.map { az -> fetchSide(lat, lon, cfg.effectiveTilt, az) }
-        perSide.reduce { a, b -> SunForecast.average(a, b) }
+        perSide.map { it.first }.reduce { a, b -> SunForecast.average(a, b) } to
+            perSide.map { it.second }.reduce { a, b -> SunForecast.average(a, b) }
     }
 
-    private fun fetchSide(lat: Double, lon: Double, tilt: Int, azimuth: Int): Map<LocalDate, Double> {
+    private fun fetchSide(lat: Double, lon: Double, tilt: Int, azimuth: Int): Pair<Map<LocalDate, Double>, Map<LocalDate, Double>> {
         val url = String.format(
             Locale.US,
             "https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f&hourly=global_tilted_irradiance" +
@@ -118,7 +125,7 @@ class ForecastRepository private constructor(context: Context) {
             val hourly = root["hourly"] as? JsonObject ?: error("keine Stundenwerte")
             val times = hourly["time"]!!.jsonArray.map { it.jsonPrimitive.content }
             val values = (hourly["global_tilted_irradiance"] as JsonArray).map { if (it is JsonNull) null else it.jsonPrimitive.doubleOrNull }
-            return SunForecast.dailySums(times, values)
+            return SunForecast.dailySums(times, values) to SunForecast.windowMeans(times, values)
         }
     }
 
@@ -131,18 +138,23 @@ class ForecastRepository private constructor(context: Context) {
     }.getOrDefault(null to null)
 
     @Synchronized
-    private fun save(m: Map<LocalDate, Double>) {
-        file.writeText(m.toSortedMap().entries.joinToString("\n") { (d, v) -> "$d,$v" })
+    private fun save(m: Map<LocalDate, Double>, w: Map<LocalDate, Double>) {
+        file.writeText(m.toSortedMap().entries.joinToString("\n") { (d, v) -> "$d,$v" + (w[d]?.let { ",$it" } ?: "") })
+        win = w
         _sun.value = m
     }
 
     private fun load(): Map<LocalDate, Double> = runCatching {
         if (!file.exists()) return emptyMap()
-        file.readLines().mapNotNull { line ->
+        val w = mutableMapOf<LocalDate, Double>()
+        val m = file.readLines().mapNotNull { line ->
             val f = line.split(",")
             val d = runCatching { LocalDate.parse(f[0]) }.getOrNull() ?: return@mapNotNull null
+            f.getOrNull(2)?.toDoubleOrNull()?.let { w[d] = it }
             d to (f.getOrNull(1)?.toDoubleOrNull() ?: return@mapNotNull null)
         }.toMap()
+        win = w
+        m
     }.getOrDefault(emptyMap())
 
     companion object {

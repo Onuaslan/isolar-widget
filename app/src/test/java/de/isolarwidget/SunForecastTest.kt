@@ -62,4 +62,39 @@ class SunForecastTest {
         assertEquals(48.35, SunForecast.round2(48.3456), 1e-9)
         assertEquals(16.77, SunForecast.round2(16.7712), 1e-9)
     }
+
+    @Test fun chanceCalibratedAroundThreshold() {
+        val t = SunForecast.thresholdW(null, Strictness.NORMAL)
+        assertEquals(200.0, t, 0.01)
+        assertTrue(SunForecast.chance(100.0, t) <= 10)
+        assertTrue(SunForecast.chance(224.0, t) in 45..55)
+        assertTrue(SunForecast.chance(400.0, t) >= 90)
+        // Mit Anlagenfaktor 7 (≈ 8-kWp-Anlage): 1,5 kW ⇒ ≈ 214 W/m²
+        assertEquals(214.0, SunForecast.thresholdW(7.0, Strictness.NORMAL), 1.0)
+    }
+
+    @Test fun windowWinterAndSummer() {
+        val zone = java.time.ZoneId.of("Europe/Vienna")
+        assertEquals("11–13 Uhr", SunForecast.windowLabel(LocalDate.of(2026, 12, 17), zone))
+        assertEquals("12–14 Uhr", SunForecast.windowLabel(LocalDate.of(2026, 7, 1), zone))
+        val times = listOf("2026-12-17T11:00", "2026-12-17T12:00", "2026-12-17T13:00", "2026-12-17T14:00")
+        val w = SunForecast.windowMeans(times, listOf(50.0, 200.0, 300.0, 900.0), zone)
+        assertEquals(250.0, w.getValue(LocalDate.of(2026, 12, 17)), 0.01)
+    }
+
+    @Test fun recommendWithChance() {
+        val zone = d0
+        val days = listOf(
+            DayForecast(d0, 1.0, null, SunLevel.WENIG, chancePct = 10, window = "11–13 Uhr"),
+            DayForecast(d0.plusDays(1), 2.0, null, SunLevel.GUT, chancePct = 70, window = "11–13 Uhr"),
+        )
+        val morning = SunForecast.recommend(days, zone.atTime(9, 0))!!
+        assertEquals("Waschen heute 11–13 Uhr", morning.headline)
+        assertEquals("10 % · morgen 70 %", morning.sub)
+        assertEquals(10, morning.chancePct)
+        val evening = SunForecast.recommend(days, zone.atTime(16, 0))!!
+        assertEquals("Waschen morgen 11–13 Uhr", evening.headline)
+        assertEquals("70 % Chance auf Sonne", evening.sub)
+        assertEquals(SunLevel.GUT, evening.level)
+    }
 }

@@ -2,6 +2,9 @@ package de.isolarwidget.logic
 
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
+import kotlin.math.exp
+import kotlin.math.roundToInt
 
 /** Wie streng „lohnt sich“ bewertet wird (Einstellung „Ab wann lohnt sich“). */
 enum class Strictness(val label: String) { LOCKER("locker"), NORMAL("normal"), STRENG("streng") }
@@ -10,7 +13,13 @@ enum class Strictness(val label: String) { LOCKER("locker"), NORMAL("normal"), S
 enum class SunLevel(val label: String) { WENIG("wenig"), MITTEL("mittel"), GUT("gut") }
 
 /** Eine Tagesprognose: Einstrahlung aufs Dach (kWh/m²) und, sobald gelernt, erwarteter Ertrag (kWh). */
-data class DayForecast(val date: LocalDate, val sunKwhM2: Double, val expectedKwh: Double?, val level: SunLevel)
+data class DayForecast(
+    val date: LocalDate, val sunKwhM2: Double, val expectedKwh: Double?, val level: SunLevel,
+    /** Chance (5–95 %), dass im Mittagsfenster genug Sonne für Waschen da ist; null = keine Fensterprognose. */
+    val chancePct: Int? = null,
+    /** Mittagsfenster als Text, z. B. „11–13 Uhr“. */
+    val window: String = SunForecast.windowLabel(date),
+)
 
 /** Empfehlung für die große Zeile im Widget und in der App. */
 data class Recommendation(
@@ -18,6 +27,8 @@ data class Recommendation(
     val level: SunLevel,
     val headline: String,
     val sub: String,
+    /** Wasch-Chance in Prozent (für den Ring), null = alte Tagesstufe ohne Fenster. */
+    val chancePct: Int? = null,
 )
 
 /**
@@ -72,10 +83,77 @@ object SunForecast {
         return when { sunKwhM2 >= good -> SunLevel.GUT; sunKwhM2 >= mid -> SunLevel.MITTEL; else -> SunLevel.WENIG }
     }
 
+    // ---------------- Wasch-Chance im Mittagsfenster ----------------
+
+    /**
+     * Mittagsfenster: 2 Stunden um den Sonnenhöchststand. Winterzeit 11–13 Uhr, Sommerzeit 12–14 Uhr.
+     * Feste Zeit, weil die Vorhersage das beste Fenster im Winter nicht besser traf als „mittags“.
+     */
+    fun windowStartHour(date: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Int =
+        if (zone.rules.isDaylightSavings(date.atTime(12, 0).atZone(zone).toInstant())) 12 else 11
+
+    fun windowLabel(date: LocalDate, zone: ZoneId = ZoneId.systemDefault()): String {
+        val h = windowStartHour(date, zone)
+        return "$h–${h + 2} Uhr"
+    }
+
+    /**
+     * Mittlere Einstrahlung (W/m²) im Mittagsfenster je Tag. Open-Meteo-Stundenwerte gelten für die
+     * vorangehende Stunde, 11–13 Uhr sind also die Werte mit Zeitstempel 12:00 und 13:00.
+     */
+    fun windowMeans(times: List<String>, values: List<Double?>, zone: ZoneId = ZoneId.systemDefault()): Map<LocalDate, Double> {
+        val acc = mutableMapOf<LocalDate, MutableList<Double>>()
+        val bad = mutableSetOf<LocalDate>()
+        times.zip(values).forEach { (t, v) ->
+            val d = runCatching { LocalDate.parse(t.take(10)) }.getOrNull() ?: return@forEach
+            val h = t.substring(11, 13).toIntOrNull() ?: return@forEach
+            val start = windowStartHour(d, zone)
+            if (h != start + 1 && h != start + 2) return@forEach
+            if (v == null) bad += d else acc.getOrPut(d) { mutableListOf() } += v
+        }
+        return acc.filter { it.key !in bad && it.value.size == 2 }.mapValues { it.value.average() }
+    }
+
+    /**
+     * Einstrahlung (W/m²), ab der es im Fenster für Waschmaschine plus Haus reicht. Mit gelerntem
+     * Anlagenfaktor aus der eigenen Leistung (locker 1,0 / normal 1,5 / streng 2,0 kW), sonst feste Werte.
+     */
+    fun thresholdW(factor: Double?, strictness: Strictness): Double {
+        val needKw = when (strictness) { Strictness.LOCKER -> 1.0; Strictness.NORMAL -> 1.5; Strictness.STRENG -> 2.0 }
+        if (factor != null && factor > 0.5) return (needKw / factor * 1000).coerceIn(120.0, 450.0)
+        return when (strictness) { Strictness.LOCKER -> 150.0; Strictness.NORMAL -> 200.0; Strictness.STRENG -> 250.0 }
+    }
+
+    /**
+     * Prognose fürs Fenster → Chance in %. Kurve geprüft an 36 Tagen (11.11.–16.12.2026, Vortagsprognose
+     * gegen Satellit): bei 200 W/m² Schwelle Mitte 224 W/m², Steilheit 2,5 je 100 W/m²; „ab 50 %“ traf 33 von 36.
+     */
+    fun chance(forecastW: Double, thresholdW: Double): Int {
+        val center = 1.12 * thresholdW
+        val slope = 500.0 / thresholdW
+        val p = 1.0 / (1.0 + exp(-slope * (forecastW - center) / 100.0))
+        return ((p * 100 / 5).roundToInt() * 5).coerceIn(5, 95)
+    }
+
+    fun levelOf(chancePct: Int): SunLevel = when {
+        chancePct >= 70 -> SunLevel.GUT
+        chancePct >= 40 -> SunLevel.MITTEL
+        else -> SunLevel.WENIG
+    }
+
     /** Text fürs Widget: bis 15 Uhr für heute (mit Hinweis, wenn morgen besser wird), danach für morgen. */
     fun recommend(days: List<DayForecast>, now: LocalDateTime): Recommendation? {
         val today = days.firstOrNull { it.date == now.toLocalDate() }
         val tomorrow = days.firstOrNull { it.date == now.toLocalDate().plusDays(1) }
+        val showTomorrow = now.hour >= TOMORROW_FROM_HOUR || today == null
+        val d = if (showTomorrow) tomorrow else today
+        val pct = d?.chancePct
+        if (d != null && pct != null) {
+            val tPct = tomorrow?.chancePct
+            val sub = if (!showTomorrow && pct < 40 && tPct != null && tPct >= pct + 20) "$pct % · morgen $tPct %"
+            else "$pct % Chance auf Sonne"
+            return Recommendation(showTomorrow, levelOf(pct), "Waschen ${if (showTomorrow) "morgen" else "heute"} ${d.window}", sub, pct)
+        }
         if (now.hour >= TOMORROW_FROM_HOUR || today == null) {
             val t = tomorrow ?: return null
             return when (t.level) {

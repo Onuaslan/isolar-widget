@@ -59,6 +59,16 @@ private fun WeatherIcon(level: SunLevel, size: Dp) {
     Image(bmp, contentDescription = null, modifier = Modifier.size(size))
 }
 
+@Composable
+private fun ChanceRing(pct: Int, color: Color, size: Dp) {
+    val px = with(LocalDensity.current) { size.roundToPx() }
+    val track = Pv.Track.toArgb(); val text = Pv.Text.toArgb()
+    val bmp = remember(pct, px, color, track, text) {
+        WidgetGraphics.ring(pct.toDouble(), px, intArrayOf(color.toArgb()), track, text).asImageBitmap()
+    }
+    Image(bmp, contentDescription = "Wasch-Chance $pct Prozent", modifier = Modifier.size(size))
+}
+
 /**
  * Karte „Sonnen-Prognose“ auf der Startseite: Empfehlung, wie viel vom erwarteten Ertrag schon da ist,
  * und die nächsten 3 Tage. Ohne Standort ein Hinweis zum Einrichten.
@@ -83,7 +93,7 @@ fun SunForecastCard(outlook: SunOutlook, cfg: Settings, todayYieldKwh: Double?, 
             Text("Prognose wird geladen …", style = TextStyle(color = Pv.Sub, fontSize = 14.sp))
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                WeatherIcon(rec.level, 44.dp)
+                if (rec.chancePct != null) ChanceRing(rec.chancePct, levelColor(rec.level), 56.dp) else WeatherIcon(rec.level, 44.dp)
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Text(rec.headline, style = TextStyle(color = levelColor(rec.level), fontSize = 21.sp, fontWeight = FontWeight.Bold))
@@ -120,17 +130,23 @@ fun SunForecastCard(outlook: SunOutlook, cfg: Settings, todayYieldKwh: Double?, 
                         val name = if (d.date == LocalDate.now()) "Heute"
                         else d.date.dayOfWeek.getDisplayName(DayStyle.SHORT, Locale.GERMANY).trimEnd('.')
                         Text(name, style = TextStyle(color = Pv.Text, fontSize = 13.sp, fontWeight = FontWeight.Bold))
-                        WeatherIcon(d.level, 40.dp)
-                        Text(d.level.label, style = TextStyle(color = levelColor(d.level), fontSize = 13.sp, fontWeight = FontWeight.Bold))
-                        d.expectedKwh?.let {
-                            Text("≈ ${Format.number1(it)} kWh", style = TextStyle(color = Pv.Sub, fontSize = 12.sp))
+                        if (d.chancePct != null) {
+                            Text("${d.chancePct} %", style = TextStyle(color = levelColor(d.level), fontSize = 22.sp, fontWeight = FontWeight.Bold), modifier = Modifier.padding(vertical = 4.dp))
+                            Text(d.window, style = TextStyle(color = Pv.Sub, fontSize = 12.sp))
+                        } else {
+                            WeatherIcon(d.level, 40.dp)
+                            Text(d.level.label, style = TextStyle(color = levelColor(d.level), fontSize = 13.sp, fontWeight = FontWeight.Bold))
+                            d.expectedKwh?.let {
+                                Text("≈ ${Format.number1(it)} kWh", style = TextStyle(color = Pv.Sub, fontSize = 12.sp))
+                            }
                         }
                     }
                 }
             }
         }
         Text(
-            "Grobe Schätzung aus der Wettervorhersage. Wetterdaten: Open-Meteo.com (CC BY 4.0)",
+            if (outlook.days.any { it.chancePct != null }) "Chance = an wie vielen ähnlichen Tagen es mittags wirklich sonnig war. Wetterdaten: Open-Meteo.com (CC BY 4.0)"
+            else "Grobe Schätzung aus der Wettervorhersage. Wetterdaten: Open-Meteo.com (CC BY 4.0)",
             style = TextStyle(color = Pv.Sub.copy(alpha = 0.8f), fontSize = 11.sp), modifier = Modifier.padding(top = 10.dp),
         )
     }
