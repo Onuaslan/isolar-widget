@@ -3,6 +3,7 @@ package de.isolarwidget.worker
 import android.content.Context
 import de.isolarwidget.data.PvRepository
 import de.isolarwidget.data.forecast.ForecastRepository
+import de.isolarwidget.link.HeatPumpLink
 import de.isolarwidget.live.LiveService
 import de.isolarwidget.live.Notifier
 import de.isolarwidget.live.PvTileService
@@ -28,7 +29,8 @@ object SyncRunner {
         val settings = AppSettings.get(app)
         var ok = false
         try {
-            ok = repo.sync().isSuccess
+            // Werte auch an WP Control (Wärmepumpe) geben: PV-Überschuss → Warmwasser
+            ok = repo.sync().onSuccess { HeatPumpLink.send(app, it) }.isSuccess
         } finally {
             repo.cache.setSyncing(false)
             Widgets.updateAll(app)
