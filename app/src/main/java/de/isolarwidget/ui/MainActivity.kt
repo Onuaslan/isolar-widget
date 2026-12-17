@@ -41,6 +41,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -125,6 +126,7 @@ class MainActivity : ComponentActivity() {
         CustomTabsIntent.Builder().build().launchUrl(this, Uri.parse(url))
     }
 
+    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun Screen(ui: UiState, snap: PvSnapshot, cfg: Settings, history: Map<LocalDate, DayEnergy>) {
         // Ohne Anmeldung direkt die Einrichtung zeigen
@@ -149,6 +151,8 @@ class MainActivity : ComponentActivity() {
                 notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+        // Herunterziehen = sofort neu abrufen
+        PullToRefreshBox(isRefreshing = snap.syncing, onRefresh = { vm.syncNow() }, modifier = Modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 600.dp
             Column(
@@ -222,6 +226,7 @@ class MainActivity : ComponentActivity() {
                     color = Pv.Sub.copy(alpha = 0.7f), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
                 )
             }
+        }
         }
     }
 
