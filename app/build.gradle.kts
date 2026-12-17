@@ -13,8 +13,10 @@ android {
         applicationId = "de.isolarwidget"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // Versionsnummer = GitHub-Lauf: steigt mit jedem CI-Build (Play verlangt eine neue Nummer je Upload).
+        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionCode = build
+        versionName = "0.1.$build"
         // Muss exakt der Redirect-URL entsprechen, die im iSolarCloud-Developer-Portal hinterlegt ist.
         manifestPlaceholders["oauthScheme"] = "isolarwidget"
         manifestPlaceholders["oauthHost"] = "oauth"
@@ -29,12 +31,25 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        // Play-Upload-Schlüssel aus den Repo-Secrets (SIGNING_KEYSTORE_B64 / SIGNING_PASSWORD, Alias "isolar").
+        // Ohne Secrets wird das Release mit dem Debug-Key signiert und muss vor dem Play-Upload neu signiert werden.
+        val uploadKeystore = System.getenv("SIGNING_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
+        if (uploadKeystore != null) {
+            create("upload") {
+                storeFile = uploadKeystore
+                storePassword = System.getenv("SIGNING_PASSWORD")
+                keyAlias = "isolar"
+                keyPassword = System.getenv("SIGNING_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         debug { signingConfig = signingConfigs.getByName("debug") }
         release {
-            isMinifyEnabled = true
+            signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
+            // Ohne R8: Retrofit/Serialisierung laufen dann sicher wie im getesteten Debug-Build.
+            isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
