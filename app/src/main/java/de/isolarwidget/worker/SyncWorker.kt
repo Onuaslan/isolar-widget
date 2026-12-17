@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import de.isolarwidget.data.PvRepository
+import de.isolarwidget.link.HeatPumpLink
 import de.isolarwidget.ui.widget.Widgets
 
 /**
@@ -17,7 +18,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result {
         val repo = PvRepository.get(applicationContext)
         try {
-            repo.sync()
+            // Werte auch an WP Control (Wärmepumpe) geben: PV-Überschuss → Warmwasser
+            repo.sync().onSuccess { HeatPumpLink.send(applicationContext, it) }
         } finally {
             repo.cache.setSyncing(false)
             Widgets.updateAll(applicationContext)

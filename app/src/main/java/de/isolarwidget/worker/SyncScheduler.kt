@@ -14,8 +14,11 @@ object SyncScheduler {
     private const val PERIODIC = "pv_sync_periodic"
     private const val ONE_TIME = "pv_sync_now"
 
-    /** iSolarCloud aktualisiert Echtzeitdaten etwa alle 5 Min.; 30 Min. schont Akku und Rate-Limits. */
-    private const val INTERVAL_MIN = 30L
+    /**
+     * iSolarCloud aktualisiert Echtzeitdaten etwa alle 5 Min. 15 Min. (Android-Minimum), damit die
+     * Warmwasser-Automatik in WP Control zeitnah auf Überschuss reagiert.
+     */
+    private const val INTERVAL_MIN = 15L
 
     fun schedulePeriodic(context: Context) {
         val request = PeriodicWorkRequestBuilder<SyncWorker>(INTERVAL_MIN, TimeUnit.MINUTES)
