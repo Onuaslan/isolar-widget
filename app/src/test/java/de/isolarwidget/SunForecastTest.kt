@@ -97,4 +97,76 @@ class SunForecastTest {
         assertEquals("70 % Chance auf Sonne", evening.sub)
         assertEquals(SunLevel.GUT, evening.level)
     }
+
+    // ---------------- Dynamische Wasch-Empfehlung ----------------
+
+    /** 24 Stundenwerte (Index = Beginn der Stunde), nur [m] gesetzt, Rest 0. */
+    private fun hours(vararg m: Pair<Int, Double>): List<Double?> = List(24) { h -> m.firstOrNull { it.first == h }?.second ?: 0.0 }
+
+    private fun dyn(i: Long, h: List<Double?>, code: Int = 3) =
+        DayForecast(d0.plusDays(i), 1.0, null, SunLevel.MITTEL, hourlyW = h, codes = List(24) { code }, thresholdW = 200.0)
+
+    private val sunnyNoon = hours(9 to 150.0, 10 to 300.0, 11 to 400.0, 12 to 420.0, 13 to 380.0, 14 to 300.0, 15 to 120.0)
+
+    @Test fun byStartHourShiftsOpenMeteoTimestamps() {
+        val m = SunForecast.byStartHour(listOf("2026-12-18T12:00", "2026-12-19T00:00"), listOf(300.0, 0.0))
+        assertEquals(300.0, m.getValue(d0.plusDays(8))[11]!!, 0.01)
+        assertEquals(0.0, m.getValue(d0.plusDays(8))[23]!!, 0.01)
+    }
+
+    @Test fun bestBlockPrefersEarlierWithinFivePoints() {
+        val b = SunForecast.bestBlock(sunnyNoon, 200.0)!!
+        // 10, 11, 12 Uhr alle ≈ 95 % → der frühere
+        assertEquals(10, b.startHour)
+        assertTrue(b.chancePct >= 90)
+        assertTrue(b.goodFrom <= 10 && b.goodTo >= 14)
+    }
+
+    @Test fun futureStartShowsHour() {
+        val r = SunForecast.recommend(listOf(dyn(0, sunnyNoon), dyn(1, sunnyNoon)), d0.atTime(8, 10))!!
+        assertEquals("Waschen 10 Uhr", r.headline)
+        assertTrue(r.sub.endsWith("% Chance auf Sonne"))
+        assertTrue(r.detail!!.startsWith("gut von"))
+    }
+
+    @Test fun afternoonAfterMorningFog() {
+        val fog = hours(9 to 20.0, 10 to 40.0, 11 to 80.0, 12 to 200.0, 13 to 320.0, 14 to 330.0, 15 to 90.0)
+        val codes = List(24) { if (it < 12) 45 else 1 }
+        val day = DayForecast(d0, 1.0, null, SunLevel.MITTEL, hourlyW = fog, codes = codes, thresholdW = 200.0)
+        val r = SunForecast.recommend(listOf(day), d0.atTime(10, 20))!!
+        assertEquals("Waschen 13 Uhr", r.headline)
+        assertEquals("vormittags Nebel", r.detail)
+    }
+
+    @Test fun nowAndStillNow() {
+        val now = SunForecast.recommend(listOf(dyn(0, sunnyNoon)), d0.atTime(11, 5))!!
+        assertEquals("Jetzt waschen", now.headline)
+        assertTrue(now.detail!!.startsWith("Sonne bis ca."))
+        // 14 Uhr: beste Zeit vorbei, 14–16 reicht knapp noch (≈ 40 %)
+        val later = SunForecast.recommend(listOf(dyn(0, sunnyNoon)), d0.atTime(14, 10))!!
+        assertEquals("Jetzt noch waschen", later.headline)
+    }
+
+    @Test fun notTodayWithReasonAndTomorrow() {
+        val grey = hours(10 to 60.0, 11 to 80.0, 12 to 90.0, 13 to 70.0)
+        val r = SunForecast.recommend(listOf(dyn(0, grey), dyn(1, sunnyNoon)), d0.atTime(10, 20))!!
+        assertEquals("Heute nicht waschen", r.headline)
+        assertEquals("Bewölkt, kaum Sonne", r.sub)
+        assertTrue(r.detail!!.startsWith("Morgen 10 Uhr · "))
+        assertEquals(SunLevel.GUT, r.detailLevel)
+        val bad = SunForecast.recommend(listOf(dyn(0, grey, code = 45), dyn(1, grey)), d0.atTime(11, 15))!!
+        assertEquals("Nebel, kaum Sonne", bad.sub)
+        assertTrue(bad.detail!!.startsWith("Morgen auch kaum ("))
+    }
+
+    @Test fun eveningPointsToTomorrow() {
+        val r = SunForecast.recommend(listOf(dyn(0, sunnyNoon), dyn(1, sunnyNoon)), d0.atTime(18, 30))!!
+        assertTrue(r.forTomorrow)
+        assertEquals("Morgen 10 Uhr", r.headline)
+        val grey = hours(11 to 60.0, 12 to 70.0)
+        val n = SunForecast.recommend(listOf(dyn(0, sunnyNoon), dyn(1, grey, code = 61), dyn(2, sunnyNoon)), d0.atTime(21, 50))!!
+        assertEquals("Morgen nicht waschen", n.headline)
+        assertEquals("Regen erwartet", n.sub)
+        assertTrue(n.detail!!.startsWith("übermorgen "))
+    }
 }

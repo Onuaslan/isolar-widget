@@ -81,7 +81,7 @@ object Notifier {
 
     fun ampelText(a: de.isolarwidget.logic.AmpelState): String = when (a.ampel) {
         Ampel.GRUEN -> "🟢 "; Ampel.GELB -> "🟡 "; Ampel.ROT -> "🔴 "; Ampel.GRAU -> "⚪ "
-    } + if (a.ampel == Ampel.GRAU) "Werte nicht aktuell" else Format.ampel(a)
+    } + if (a.flow == de.isolarwidget.logic.PowerFlow.NICHT_AKTUELL) "Werte nicht aktuell" else Format.ampel(a)
 
     fun showLive(context: Context, s: PvSnapshot, settings: Settings) {
         if (!canPost(context) || !LiveService.running) return
