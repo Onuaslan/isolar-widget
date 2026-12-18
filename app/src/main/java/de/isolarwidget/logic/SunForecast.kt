@@ -19,7 +19,19 @@ data class DayForecast(
     val chancePct: Int? = null,
     /** Mittagsfenster als Text, z. B. „11–13 Uhr“. */
     val window: String = SunForecast.windowLabel(date),
+    /** Einstrahlung (W/m²) je Stunde, Index = Beginn der Stunde (0–23); null = keine Stundenwerte. */
+    val hourlyW: List<Double?>? = null,
+    /** WMO-Wettercode je Stunde (gleicher Index), für den Grund („Nebel“, „Regen“ …). */
+    val codes: List<Int?>? = null,
+    /** Schwelle (W/m²) für die Wasch-Chance, passend zur Anlage und Einstellung. */
+    val thresholdW: Double? = null,
 )
+
+/** Ein 2-Stunden-Block zum Waschen: Beginn (volle Stunde), Chance und der zusammenhängend gute Bereich. */
+data class WashBlock(val startHour: Int, val chancePct: Int, val goodFrom: Int, val goodTo: Int)
+
+/** Grund, warum wenig Sonne kommt (aus dem Wettercode). */
+enum class SunReason { WOLKEN, NEBEL, REGEN, SCHNEE }
 
 /** Empfehlung für die große Zeile im Widget und in der App. */
 data class Recommendation(
@@ -29,7 +41,17 @@ data class Recommendation(
     val sub: String,
     /** Wasch-Chance in Prozent (für den Ring), null = alte Tagesstufe ohne Fenster. */
     val chancePct: Int? = null,
-)
+    /** Dritte, kleine Zeile (z. B. „gut von 10–15 Uhr“, „Morgen 12 Uhr · 75 %“). */
+    val detail: String? = null,
+    /** Farbe der dritten Zeile nach Chance (Ausblick morgen), null = normale graue Schrift. */
+    val detailLevel: SunLevel? = null,
+    /** Keine Prognose da: Ring zeigt „–“. */
+    val noData: Boolean = false,
+) {
+    companion object {
+        val NO_FORECAST = Recommendation(false, SunLevel.WENIG, "Keine Prognose", "Wetterdaten fehlen", detail = "Standort in der App prüfen", noData = true)
+    }
+}
 
 /**
  * Prognose → Tagesstufe. Bewusst nur pro Tag, ohne Uhrzeitfenster: Der Check an 29 Wintertagen zeigte,
@@ -141,8 +163,146 @@ object SunForecast {
         else -> SunLevel.WENIG
     }
 
+
+    // ---------------- Dynamische Wasch-Empfehlung (bester 2-h-Block ab jetzt) ----------------
+
+    /** Chance unter dieser Grenze: keine Uhrzeit, sondern „nicht waschen“. */
+    const val MIN_CHANCE = 40
+
+    /** Blöcke innerhalb dieser Prozentpunkte gelten als gleich gut, dann gewinnt der frühere. */
+    const val TIE_POINTS = 5
+
+    /** Stunden mit Chance ≥ beste − so viel zählen zu „gut von … bis …“. */
+    const val GOOD_POINTS = 10
+
+    /** Darunter (W/m², Mittel der restlichen Stunden) kommt heute keine nutzbare Sonne mehr → auf morgen zeigen. */
+    const val NO_SUN_W = 50.0
+
+    /**
+     * Open-Meteo-Stundenwerte (Zeitstempel = Ende der Stunde) → je Tag 24 Werte, Index = Beginn der Stunde.
+     * Wert mit Zeitstempel 12:00 gilt also für 11–12 Uhr (Index 11).
+     */
+    fun <T> byStartHour(times: List<String>, values: List<T?>): Map<LocalDate, List<T?>> {
+        val out = mutableMapOf<LocalDate, MutableList<T?>>()
+        times.zip(values).forEach { (t, v) ->
+            val dt = runCatching { LocalDateTime.parse(t) }.getOrNull() ?: return@forEach
+            val start = dt.minusHours(1)
+            out.getOrPut(start.toLocalDate()) { MutableList(24) { null } }[start.hour] = v
+        }
+        return out
+    }
+
+    /** Chance je möglichem 2-h-Block (Beginn ab [fromHour]); Blöcke mit Lücken fallen weg. */
+    fun blockChances(hourlyW: List<Double?>, thresholdW: Double, fromHour: Int = 0): Map<Int, Int> =
+        (fromHour.coerceAtLeast(0)..22).mapNotNull { h ->
+            val a = hourlyW.getOrNull(h) ?: return@mapNotNull null
+            val b = hourlyW.getOrNull(h + 1) ?: return@mapNotNull null
+            h to chance((a + b) / 2, thresholdW)
+        }.toMap()
+
+    /** Bester Block ab [fromHour]: höchste Chance, bei Gleichstand (± [TIE_POINTS]) der frühere. */
+    fun bestBlock(hourlyW: List<Double?>, thresholdW: Double, fromHour: Int = 0): WashBlock? {
+        val c = blockChances(hourlyW, thresholdW, fromHour)
+        if (c.isEmpty()) return null
+        val max = c.values.max()
+        val start = c.filterValues { it >= max - TIE_POINTS }.keys.min()
+        val best = c.getValue(start)
+        var from = start
+        while (c[from - 1]?.let { it >= best - GOOD_POINTS } == true) from--
+        var to = start
+        while (c[to + 1]?.let { it >= best - GOOD_POINTS } == true) to++
+        return WashBlock(start, best, from, to + 2)
+    }
+
+    fun bestBlock(d: DayForecast, fromHour: Int = 0): WashBlock? {
+        val h = d.hourlyW ?: return null
+        return bestBlock(h, d.thresholdW ?: return null, fromHour)
+    }
+
+    /** Häufigster Grund tagsüber (9–15 Uhr); bei Gleichstand der gewichtigere (Schnee > Regen > Nebel > Wolken). */
+    fun reason(codes: List<Int?>?, fromHour: Int = 9, toHour: Int = 15): SunReason {
+        val r = (fromHour..toHour).mapNotNull { codes?.getOrNull(it) }.map(::reasonOf)
+        if (r.isEmpty()) return SunReason.WOLKEN
+        val counts = r.groupingBy { it }.eachCount()
+        val max = counts.values.max()
+        return counts.filterValues { it == max }.keys.maxByOrNull { it.ordinal }!!
+    }
+
+    fun reasonOf(code: Int): SunReason = when (code) {
+        45, 48 -> SunReason.NEBEL
+        in 71..77, 85, 86 -> SunReason.SCHNEE
+        in 51..67, in 80..82, in 95..99 -> SunReason.REGEN
+        else -> SunReason.WOLKEN
+    }
+
+    private fun reasonText(r: SunReason) = when (r) {
+        SunReason.WOLKEN -> "Bewölkt, kaum Sonne"
+        SunReason.NEBEL -> "Nebel, kaum Sonne"
+        SunReason.REGEN -> "Regen erwartet"
+        SunReason.SCHNEE -> "Schnee erwartet"
+    }
+
+    /** Dritte Zeile bei einer Uhrzeit in der Zukunft: guter Bereich oder Grund, warum nur dieser Block. */
+    private fun blockDetail(b: WashBlock, d: DayForecast): String? = when {
+        b.goodTo - b.goodFrom > 2 -> "gut von ${b.goodFrom}–${b.goodTo} Uhr"
+        b.startHour >= 12 -> if (reason(d.codes, 7, b.startHour - 1) == SunReason.NEBEL) "vormittags Nebel" else "vormittags Wolken"
+        else -> "ab ${b.goodTo} Uhr Wolken"
+    }
+
+    private fun chanceSub(p: Int) = "$p % Chance auf Sonne"
+
+    /** Kommt heute ab [hour] noch nutzbare Sonne? */
+    private fun sunLeft(d: DayForecast, hour: Int): Boolean {
+        val rest = d.hourlyW?.drop(hour)?.filterNotNull().orEmpty()
+        return rest.isNotEmpty() && rest.max() >= NO_SUN_W
+    }
+
+    /**
+     * Dynamische Empfehlung aus Stundenwerten. Heute: bester Block ab jetzt („Waschen 13 Uhr“, „Jetzt waschen“,
+     * „Jetzt noch waschen“, „Heute nicht waschen“). Kommt heute keine Sonne mehr: dasselbe für morgen.
+     */
+    fun recommendDynamic(days: List<DayForecast>, now: LocalDateTime): Recommendation? {
+        val date = now.toLocalDate()
+        val today = days.firstOrNull { it.date == date && it.hourlyW != null }
+        val tomorrow = days.firstOrNull { it.date == date.plusDays(1) && it.hourlyW != null }
+        val dayAfter = days.firstOrNull { it.date == date.plusDays(2) && it.hourlyW != null }
+        val tBlock = tomorrow?.let { bestBlock(it) }
+
+        if (today != null && sunLeft(today, now.hour)) {
+            val b = bestBlock(today, now.hour)
+            if (b != null && b.chancePct >= MIN_CHANCE) {
+                val lvl = levelOf(b.chancePct)
+                if (b.startHour <= now.hour) {
+                    // Läuft gerade: war der beste Block des Tages schon früher, heißt es „Jetzt noch waschen“
+                    val dayBest = bestBlock(today)
+                    val stillBest = dayBest == null || dayBest.startHour >= b.startHour || dayBest.chancePct <= b.chancePct + TIE_POINTS
+                    return Recommendation(false, lvl, if (stillBest) "Jetzt waschen" else "Jetzt noch waschen",
+                        chanceSub(b.chancePct), b.chancePct, "Sonne bis ca. ${b.goodTo} Uhr")
+                }
+                return Recommendation(false, lvl, "Waschen ${b.startHour} Uhr", chanceSub(b.chancePct), b.chancePct, blockDetail(b, today))
+            }
+            val pct = b?.chancePct ?: 5
+            val (detail, dl) = when {
+                tBlock == null -> null to null
+                tBlock.chancePct >= MIN_CHANCE -> "Morgen ${tBlock.startHour} Uhr · ${tBlock.chancePct} %" to levelOf(tBlock.chancePct)
+                else -> "Morgen auch kaum (${tBlock.chancePct} %)" to null
+            }
+            return Recommendation(false, SunLevel.WENIG, "Heute nicht waschen", reasonText(reason(today.codes, now.hour.coerceIn(9, 15), 15)), pct, detail, dl)
+        }
+
+        val t = tomorrow ?: return null
+        val b = tBlock ?: return null
+        if (b.chancePct >= MIN_CHANCE) {
+            return Recommendation(true, levelOf(b.chancePct), "Morgen ${b.startHour} Uhr", chanceSub(b.chancePct), b.chancePct, blockDetail(b, t))
+        }
+        val after = dayAfter?.let { bestBlock(it) }
+        return Recommendation(true, SunLevel.WENIG, "Morgen nicht waschen", reasonText(reason(t.codes)), b.chancePct,
+            after?.let { "übermorgen ${it.chancePct} %" }, after?.chancePct?.takeIf { it >= MIN_CHANCE }?.let(::levelOf))
+    }
+
     /** Text fürs Widget: bis 15 Uhr für heute (mit Hinweis, wenn morgen besser wird), danach für morgen. */
     fun recommend(days: List<DayForecast>, now: LocalDateTime): Recommendation? {
+        if (days.any { it.hourlyW != null }) return recommendDynamic(days, now)
         val today = days.firstOrNull { it.date == now.toLocalDate() }
         val tomorrow = days.firstOrNull { it.date == now.toLocalDate().plusDays(1) }
         val showTomorrow = now.hour >= TOMORROW_FROM_HOUR || today == null
