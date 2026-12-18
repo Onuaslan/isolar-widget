@@ -78,6 +78,33 @@ class LogicTest {
         assertEquals(Ampel.GELB to "Ausgeglichen", text(vals(2600.0, 800.0, grid = 0.0, batt = 1800.0, measured = false)))
     }
 
+    private fun counters(buy: Double?, feed: Double?, ch: Double? = 1.0, dis: Double? = 1.0) =
+        de.isolarwidget.data.cache.PvValues(pvPowerW = 1200.0, batterySocPct = 50.0, gridPowerW = null, dailyYieldKwh = 1.0,
+            gridBuyTodayKwh = buy, feedInTodayKwh = feed, batteryChargeTodayKwh = ch, batteryDischargeTodayKwh = dis)
+
+    /** Onurs Fall: 2,6 kW Bezug, Anlage liefert keine Netzleistung → aus Tageszählern 0,65 kWh in 15 min = 2,6 kW. */
+    @Test fun counterRateFromDailyCounters() {
+        val t0 = now - 15 * 60_000L
+        val r = de.isolarwidget.logic.CounterRate.from(counters(5.00, 0.20), t0, counters(5.65, 0.20), now)
+        assertEquals(2600.0, r.gridW!!, 0.5)
+        assertEquals(Ampel.ROT to "Netzbezug 2,6 kW", text(vals(1200.0, 3800.0, grid = r.gridW, batt = 0.0)))
+        // Einspeisung
+        assertEquals(-1200.0, de.isolarwidget.logic.CounterRate.from(counters(5.0, 0.2), t0, counters(5.0, 0.5), now).gridW!!, 0.5)
+        // Akku entlädt 900 W
+        assertEquals(-900.0, de.isolarwidget.logic.CounterRate.from(counters(5.0, 0.2, 1.0, 1.0), t0, counters(5.0, 0.2, 1.0, 1.225), now).batteryW!!, 0.5)
+    }
+
+    @Test fun counterRateRejectsUnclearCases() {
+        val cr = de.isolarwidget.logic.CounterRate
+        // nichts bewegt: 0 W lässt sich nicht von „noch nicht aktualisiert“ unterscheiden
+        assertNull(cr.from(counters(5.0, 0.2), now - 15 * 60_000L, counters(5.0, 0.2), now).gridW)
+        // neuer Tag (Zähler springt zurück), zu kurzer oder zu langer Abstand
+        assertNull(cr.from(counters(9.0, 0.2), now - 15 * 60_000L, counters(0.1, 0.0), now).gridW)
+        assertNull(cr.from(counters(5.0, 0.2), now - 60_000L, counters(5.1, 0.2), now).gridW)
+        assertNull(cr.from(counters(5.0, 0.2), now - 60 * 60_000L, counters(6.0, 0.2), now).gridW)
+        assertNull(cr.from(counters(null, 0.2), now - 15 * 60_000L, counters(5.0, 0.2), now).gridW)
+    }
+
     @Test fun quotas() {
         assertEquals(82.0, Quotas.autarky(10.0, 1.8)!!, 0.01)
         assertEquals(91.0, Quotas.selfConsumption(10.0, 0.9)!!, 0.01)

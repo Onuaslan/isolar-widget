@@ -79,6 +79,47 @@ object Surplus {
     }
 }
 
+/**
+ * Mittlere Leistung aus gemessenen Tageszählern zwischen zwei Abrufen. Ersatz, wenn die Anlage keine
+ * Momentanleistung fürs Netz liefert. Nur gültig bei 4–40 min Abstand am selben Tag und wenn sich ein Zähler bewegt hat
+ * (sonst lässt sich „0 W“ nicht von „Zähler noch nicht aktualisiert“ unterscheiden).
+ */
+data class CounterRate(val gridW: Double?, val batteryW: Double?) {
+    companion object {
+        const val MIN_MS = 4 * 60_000L
+        const val MAX_MS = 40 * 60_000L
+
+        /** kWh-Zuwachs → W; null bei Lücke, Rücksprung (neuer Tag) oder falschem Abstand. */
+        fun watts(prevKwh: Double?, curKwh: Double?, dtMs: Long): Double? {
+            if (prevKwh == null || curKwh == null || dtMs !in MIN_MS..MAX_MS || curKwh < prevKwh) return null
+            return (curKwh - prevKwh) * 1000.0 * 3_600_000.0 / dtMs
+        }
+
+        /** Differenz zweier Zähler (a − b) in W, wenn beide lesbar sind und sich mindestens einer bewegt hat. */
+        private fun net(aPrev: Double?, aCur: Double?, bPrev: Double?, bCur: Double?, dtMs: Long): Double? {
+            val a = watts(aPrev, aCur, dtMs) ?: return null
+            val b = watts(bPrev, bCur, dtMs) ?: return null
+            if (a == 0.0 && b == 0.0) return null
+            return a - b
+        }
+
+        /** Haben sich die Tageszähler seit [prev] bewegt? */
+        fun moved(prev: PvValues?, cur: PvValues): Boolean = prev == null ||
+            prev.gridBuyTodayKwh != cur.gridBuyTodayKwh || prev.feedInTodayKwh != cur.feedInTodayKwh ||
+            prev.batteryChargeTodayKwh != cur.batteryChargeTodayKwh || prev.batteryDischargeTodayKwh != cur.batteryDischargeTodayKwh
+
+        /** [prevMs] = Zeitpunkt, an dem die Zählerstände in [prev] zuletzt neu waren. */
+        fun from(prev: PvValues?, prevMs: Long?, cur: PvValues, nowMs: Long): CounterRate {
+            if (prev == null || prevMs == null) return CounterRate(null, null)
+            val dt = nowMs - prevMs
+            return CounterRate(
+                gridW = net(prev.gridBuyTodayKwh, cur.gridBuyTodayKwh, prev.feedInTodayKwh, cur.feedInTodayKwh, dt),
+                batteryW = net(prev.batteryChargeTodayKwh, cur.batteryChargeTodayKwh, prev.batteryDischargeTodayKwh, cur.batteryDischargeTodayKwh, dt),
+            )
+        }
+    }
+}
+
 /** Autarkie und Eigenverbrauch (jeweils 0..100 %) aus Tageswerten in kWh. */
 object Quotas {
     /** Anteil des Verbrauchs, der aus der eigenen Anlage (inkl. Akku) kam. */
