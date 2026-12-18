@@ -96,7 +96,7 @@ class LogicTest {
 
     @Test fun counterRateFromMinuteFrames() {
         val cr = de.isolarwidget.logic.CounterRate
-        fun f(min: Int, buy: Double, feed: Double) = cr.Companion.Frame(now - min * 60_000L, buy, feed, 1.0, 1.0)
+        fun f(min: Int, buy: Double, feed: Double) = de.isolarwidget.logic.CounterRate.Companion.Frame(now - min * 60_000L, buy, feed, 1.0, 1.0)
         // 30 min, 1,3 kWh Bezug → 2,6 kW, gleich beim ersten Abruf
         val r = cr.fromFrames(listOf(f(30, 5.0, 0.2), f(25, 5.2, 0.2), f(0, 6.3, 0.2)))
         assertEquals(2600.0, r.gridW!!, 0.5)
