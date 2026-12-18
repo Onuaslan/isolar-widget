@@ -94,6 +94,19 @@ class LogicTest {
         assertEquals(-900.0, de.isolarwidget.logic.CounterRate.from(counters(5.0, 0.2, 1.0, 1.0), t0, counters(5.0, 0.2, 1.0, 1.225), now).batteryW!!, 0.5)
     }
 
+    @Test fun counterRateFromMinuteFrames() {
+        val cr = de.isolarwidget.logic.CounterRate
+        fun f(min: Int, buy: Double, feed: Double) = cr.Companion.Frame(now - min * 60_000L, buy, feed, 1.0, 1.0)
+        // 30 min, 1,3 kWh Bezug → 2,6 kW, gleich beim ersten Abruf
+        val r = cr.fromFrames(listOf(f(30, 5.0, 0.2), f(25, 5.2, 0.2), f(0, 6.3, 0.2)))
+        assertEquals(2600.0, r.gridW!!, 0.5)
+        // 20 min ohne Bewegung → wirklich 0 W; nur 5 min ohne Bewegung → keine Aussage
+        assertEquals(0.0, cr.fromFrames(listOf(f(20, 5.0, 0.2), f(0, 5.0, 0.2))).gridW!!, 0.01)
+        assertNull(cr.fromFrames(listOf(f(5, 5.0, 0.2), f(0, 5.0, 0.2))).gridW)
+        // Mitternacht (Zähler springt zurück) → keine Aussage
+        assertNull(cr.fromFrames(listOf(f(20, 9.0, 0.2), f(0, 0.1, 0.0))).gridW)
+    }
+
     @Test fun counterRateRejectsUnclearCases() {
         val cr = de.isolarwidget.logic.CounterRate
         // nichts bewegt: 0 W lässt sich nicht von „noch nicht aktualisiert“ unterscheiden

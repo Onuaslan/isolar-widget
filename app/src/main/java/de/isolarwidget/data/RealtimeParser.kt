@@ -57,6 +57,24 @@ object RealtimeParser {
     fun deviceMap(resultData: JsonObject): JsonObject? =
         (resultData["device_point_list"] as? JsonArray)?.firstNotNullOfOrNull { it.asPointMap() }
 
+    /** Tageszähler für die Netz-/Akkuleistung aus Minutendaten (Wh). */
+    val COUNTER_POINTS = listOf("83102", "83072", "83322", "83323")
+
+    /** Minutendaten der Zähler → Frames (Zeitstempel yyyyMMddHHmmss in Ortszeit der Anlage ≈ Handyzeit). */
+    fun parseCounterFrames(resultData: JsonObject, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): List<de.isolarwidget.logic.CounterRate.Companion.Frame> {
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
+        return resultData.filterKeys { it != "point_dict" }.values.flatMap { series ->
+            (series as? JsonArray).orEmpty().mapNotNull { el ->
+                val f = el as? JsonObject ?: return@mapNotNull null
+                val ts = f.str("time_stamp") ?: return@mapNotNull null
+                val ms = runCatching { java.time.LocalDateTime.parse(ts, fmt).atZone(zone).toInstant().toEpochMilli() }.getOrNull()
+                    ?: return@mapNotNull null
+                fun kwh(p: String) = f.num("p$p")?.div(1000.0)
+                de.isolarwidget.logic.CounterRate.Companion.Frame(ms, kwh("83102"), kwh("83072"), kwh("83322"), kwh("83323"))
+            }
+        }
+    }
+
     /** Alle Punkte, die angefragt werden. */
     val ALL_POINTS: List<String> = (PV_POWER + BATTERY_SOC + GRID_POWER + DAILY_YIELD + LOAD_POWER +
         CONSUMPTION_TODAY + GRID_BUY_TODAY + FEED_IN_TODAY + BATT_CHARGE_TODAY + BATT_DISCHARGE_TODAY).distinct()

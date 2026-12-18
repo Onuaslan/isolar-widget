@@ -103,6 +103,33 @@ data class CounterRate(val gridW: Double?, val batteryW: Double?) {
             return a - b
         }
 
+        /** Mindestspanne der Minutendaten; ohne Zählerbewegung über [ZERO_SPAN_MS] gilt wirklich ≈ 0 W. */
+        const val MIN_SPAN_MS = 9 * 60_000L
+        const val ZERO_SPAN_MS = 15 * 60_000L
+
+        /** Ein Zeitpunkt aus den 5-Minuten-Daten der Cloud: Zählerstände in kWh. */
+        data class Frame(val ms: Long, val buy: Double?, val feed: Double?, val charge: Double?, val discharge: Double?)
+
+        /**
+         * Aus den Minutendaten der letzten ≈ 40 min (Zeitstempel der Cloud): mittlere Leistung zwischen dem ältesten und
+         * dem neuesten Zählerstand. Klappt schon beim ersten Abruf. Bewegt sich ein Zählerpaar über ≥ 15 min nicht,
+         * fließt dort wirklich (fast) nichts → 0 W.
+         */
+        fun fromFrames(frames: List<Frame>): CounterRate {
+            fun pair(a: (Frame) -> Double?, b: (Frame) -> Double?): Double? {
+                val f = frames.filter { a(it) != null && b(it) != null }.sortedBy { it.ms }
+                val last = f.lastOrNull() ?: return null
+                val first = f.firstOrNull { last.ms - it.ms <= MAX_MS } ?: return null
+                val dt = last.ms - first.ms
+                if (dt < MIN_SPAN_MS) return null
+                val da = a(last)!! - a(first)!!; val db = b(last)!! - b(first)!!
+                if (da < 0 || db < 0) return null
+                if (da == 0.0 && db == 0.0) return if (dt >= ZERO_SPAN_MS) 0.0 else null
+                return (da - db) * 1000.0 * 3_600_000.0 / dt
+            }
+            return CounterRate(pair(Frame::buy, Frame::feed), pair(Frame::charge, Frame::discharge))
+        }
+
         /** Haben sich die Tageszähler seit [prev] bewegt? */
         fun moved(prev: PvValues?, cur: PvValues): Boolean = prev == null ||
             prev.gridBuyTodayKwh != cur.gridBuyTodayKwh || prev.feedInTodayKwh != cur.feedInTodayKwh ||
