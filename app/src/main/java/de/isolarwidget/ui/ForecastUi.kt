@@ -98,6 +98,9 @@ fun SunForecastCard(outlook: SunOutlook, cfg: Settings, todayYieldKwh: Double?, 
                 Column {
                     Text(rec.headline, style = TextStyle(color = levelColor(rec.level), fontSize = 21.sp, fontWeight = FontWeight.Bold))
                     Text(rec.sub, style = TextStyle(color = Pv.Sub, fontSize = 13.sp))
+                    rec.detail?.let {
+                        Text(it, style = TextStyle(color = rec.detailLevel?.let { l -> levelColor(l) } ?: Pv.Sub, fontSize = 13.sp))
+                    }
                 }
             }
         }
@@ -130,9 +133,20 @@ fun SunForecastCard(outlook: SunOutlook, cfg: Settings, todayYieldKwh: Double?, 
                         val name = if (d.date == LocalDate.now()) "Heute"
                         else d.date.dayOfWeek.getDisplayName(DayStyle.SHORT, Locale.GERMANY).trimEnd('.')
                         Text(name, style = TextStyle(color = Pv.Text, fontSize = 13.sp, fontWeight = FontWeight.Bold))
-                        if (d.chancePct != null) {
-                            Text("${d.chancePct} %", style = TextStyle(color = levelColor(d.level), fontSize = 22.sp, fontWeight = FontWeight.Bold), modifier = Modifier.padding(vertical = 4.dp))
-                            Text(d.window, style = TextStyle(color = Pv.Sub, fontSize = 12.sp))
+                        // Heute: bester Block ab jetzt, sonst bester Block des Tages
+                        val now = LocalDateTime.now()
+                        val block = SunForecast.bestBlock(d, if (d.date == now.toLocalDate()) now.hour else 0)
+                        val pct = block?.chancePct ?: d.chancePct
+                        if (pct != null) {
+                            Text("$pct %", style = TextStyle(color = levelColor(SunForecast.levelOf(pct)), fontSize = 22.sp, fontWeight = FontWeight.Bold), modifier = Modifier.padding(vertical = 4.dp))
+                            Text(
+                                when {
+                                    block == null -> d.window
+                                    pct < SunForecast.MIN_CHANCE -> "nicht waschen"
+                                    else -> "${block.startHour} Uhr"
+                                },
+                                style = TextStyle(color = Pv.Sub, fontSize = 12.sp),
+                            )
                         } else {
                             WeatherIcon(d.level, 40.dp)
                             Text(d.level.label, style = TextStyle(color = levelColor(d.level), fontSize = 13.sp, fontWeight = FontWeight.Bold))
@@ -145,7 +159,7 @@ fun SunForecastCard(outlook: SunOutlook, cfg: Settings, todayYieldKwh: Double?, 
             }
         }
         Text(
-            if (outlook.days.any { it.chancePct != null }) "Chance = an wie vielen ähnlichen Tagen es mittags wirklich sonnig war. Wetterdaten: Open-Meteo.com (CC BY 4.0)"
+            if (outlook.days.any { it.chancePct != null }) "Uhrzeit = Start der 2 sonnigsten Stunden. Chance = an wie vielen ähnlichen Tagen es dann wirklich sonnig war. Wetterdaten: Open-Meteo.com (CC BY 4.0)"
             else "Grobe Schätzung aus der Wettervorhersage. Wetterdaten: Open-Meteo.com (CC BY 4.0)",
             style = TextStyle(color = Pv.Sub.copy(alpha = 0.8f), fontSize = 11.sp), modifier = Modifier.padding(top = 10.dp),
         )

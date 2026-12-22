@@ -31,56 +31,91 @@ class LogicTest {
         de.isolarwidget.data.cache.PvValues(pvPowerW = pv, batterySocPct = 50.0, gridPowerW = grid, dailyYieldKwh = 1.0,
             batteryPowerW = batt, loadPowerW = load, batteryMeasured = measured)
 
-    @Test fun ampelColors() {
-        // ohne Netzwert: Notlösung PV − Haus
-        assertEquals(Ampel.GRUEN, Surplus.ampel(vals(2800.0, 900.0), 1500, now, now).ampel)
-        assertEquals(Ampel.GELB, Surplus.ampel(vals(1300.0, 900.0), 1500, now, now).ampel)
-        assertEquals(Ampel.ROT, Surplus.ampel(vals(300.0, 1500.0), 1500, now, now).ampel)
-        // älter als 15 min → grau
-        assertEquals(Ampel.GRAU, Surplus.ampel(vals(2800.0, 900.0), 1500, now - 16 * 60_000L, now).ampel)
-        assertEquals(Ampel.GRAU, Surplus.ampel(vals(null, 900.0), 1500, now, now).ampel)
+    private fun text(v: de.isolarwidget.data.cache.PvValues, upd: Long = now) =
+        Surplus.ampel(v, 1500, upd, now).let { it.ampel to de.isolarwidget.ui.Format.ampel(it) }
+
+    /** Rechenbeispiele aus der freigegebenen Vorschau (18.12.2026), Netz: + Bezug / − Einspeisung, Akku: + laden / − entladen. */
+    @Test fun ampelExamples() {
+        assertEquals(Ampel.GRUEN to "Einspeisung 1,8 kW", text(vals(3000.0, 1200.0, grid = -1800.0, batt = 0.0)))
+        assertEquals(Ampel.GELB to "Einspeisung 300 W", text(vals(1500.0, 1200.0, grid = -300.0, batt = 0.0)))
+        // Onurs Fall: PV 1,2 kW, Haus 3,1 kW, 2 kW aus dem Netz → nie „knapp“
+        assertEquals(Ampel.ROT to "Netzbezug 2,0 kW", text(vals(1200.0, 3100.0, grid = 2000.0, batt = -100.0)))
+        assertEquals(Ampel.ROT to "Aus Batterie 900 W", text(vals(600.0, 1500.0, grid = 0.0, batt = -900.0)))
+        assertEquals(Ampel.GRUEN to "In Batterie 1,1 kW", text(vals(2000.0, 900.0, grid = 0.0, batt = 1100.0)))
+        assertEquals(Ampel.GRUEN to "In Batterie 300 W", text(vals(1300.0, 1000.0, grid = 0.0, batt = 300.0)))
+        // Netz hat Vorrang vor Akku
+        assertEquals(Ampel.ROT to "Netzbezug 1,0 kW", text(vals(2000.0, 3500.0, grid = 1000.0, batt = -500.0)))
+        // Einspeisung und Laden gleichzeitig: Einspeisung zählt
+        assertEquals(Ampel.GRUEN to "Einspeisung 1,5 kW", text(vals(4000.0, 1000.0, grid = -1500.0, batt = 1500.0)))
+        // unter 50 W ist Rauschen
+        assertEquals(Ampel.GELB to "Ausgeglichen", text(vals(1000.0, 1000.0, grid = 30.0, batt = 0.0)))
+        assertEquals(Ampel.GRAU to "nicht aktuell", text(vals(3000.0, 1200.0, grid = -1800.0), now - 16 * 60_000L))
     }
 
-    /** Fall vom Honor (10.12.): PV meldet mehr als das Haus braucht, tatsächlich wird aber aus dem Netz bezogen. */
-    @Test fun gridImportIsAlwaysRed() {
-        val a = Surplus.ampel(vals(2600.0, 800.0, grid = 1200.0, batt = 0.0), 1500, now, now)
-        assertEquals(Ampel.ROT, a.ampel)
-        assertEquals(-1200.0, a.surplusW!!, 0.1)
+    @Test fun noGridValueMeansNoStatement() {
+        // ohne Netzwert wird weder Überschuss noch Bezug aus PV − Haus geraten
+        assertEquals(Ampel.GRAU to "Netzwert fehlt", text(vals(1200.0, 700.0)))
+        assertNull(Surplus.surplusW(vals(2800.0, 900.0)))
+        assertEquals("Keine Daten", de.isolarwidget.ui.Format.ampelHeadline(Surplus.ampel(vals(1200.0, 700.0), 1500, now, now)))
     }
 
-    @Test fun batteryDischargeIsNoSurplus() {
-        // Netz ausgeglichen, Haus läuft aus dem Akku → kein Überschuss
-        assertEquals(Ampel.ROT, Surplus.ampel(vals(2600.0, 800.0, grid = 10.0, batt = -900.0), 1500, now, now).ampel)
+    @Test fun surplusIsFeedInOnly() {
+        assertEquals(1200.0, Surplus.surplusW(vals(3000.0, 1000.0, grid = -1200.0, batt = 800.0))!!, 0.1)
+        assertEquals(0.0, Surplus.surplusW(vals(2000.0, 900.0, grid = 0.0, batt = 1100.0))!!, 0.1)
+        assertEquals(0.0, Surplus.surplusW(vals(1200.0, 3100.0, grid = 2000.0))!!, 0.1)
     }
 
-    @Test fun feedInAndChargingCountAsSurplus() {
-        assertEquals(2000.0, Surplus.surplusW(vals(3000.0, 1000.0, grid = -1200.0, batt = 800.0))!!, 0.1)
-        assertEquals(Ampel.GRUEN, Surplus.ampel(vals(3000.0, 1000.0, grid = -1200.0, batt = 800.0), 1500, now, now).ampel)
-        // nur Akku lädt, Netz ≈ 0 → gelb
-        assertEquals(Ampel.GELB, Surplus.ampel(vals(1500.0, 700.0, grid = 0.0, batt = 800.0), 1500, now, now).ampel)
-    }
-
-    /** Fall vom Honor (10.12., 12:56): Netz 0 W, Akku entlädt 1,2 kW → rot, aber „aus Akku“, nicht „Bezug“. */
-    @Test fun batterySupplyIsNotGridImport() {
-        val a = Surplus.ampel(vals(474.0, 1600.0, grid = 0.0, batt = -1200.0), 1500, now, now)
-        assertEquals(Ampel.ROT, a.ampel)
-        assertEquals(de.isolarwidget.logic.Deficit.AKKU, a.deficit)
-        assertEquals("Akku versorgt 1,2 kW", de.isolarwidget.ui.Format.ampel(a))
-        assertEquals("1,2 kW aus Akku", de.isolarwidget.ui.Format.ampel(a, short = true))
-    }
-
-    @Test fun gridImportText() {
-        val a = Surplus.ampel(vals(474.0, 1600.0, grid = 1100.0, batt = 0.0), 1500, now, now)
-        assertEquals(de.isolarwidget.logic.Deficit.NETZ, a.deficit)
-        assertEquals("Bezug 1,1 kW", de.isolarwidget.ui.Format.ampel(a))
-        // ohne Netzwert wird nie „Bezug“ behauptet
-        val b = Surplus.ampel(vals(474.0, 1600.0), 1500, now, now)
-        assertEquals("kein Überschuss", de.isolarwidget.ui.Format.ampel(b))
+    @Test fun headlines() {
+        fun h(v: de.isolarwidget.data.cache.PvValues) = de.isolarwidget.ui.Format.ampelHeadline(Surplus.ampel(v, 1500, now, now))
+        assertEquals("Einspeisung", h(vals(3000.0, 1200.0, grid = -1800.0)))
+        assertEquals("Netzbezug", h(vals(1200.0, 3100.0, grid = 2000.0)))
+        assertEquals("Aus Batterie", h(vals(600.0, 1500.0, grid = 0.0, batt = -900.0)))
+        assertEquals("In Batterie", h(vals(2000.0, 900.0, grid = 0.0, batt = 1100.0)))
     }
 
     @Test fun recomputedBatteryIsIgnored() {
-        // Akku nur zurückgerechnet (PV + Netz − Haus) → zählt nicht, sonst wäre der falsche PV-Wert wieder drin
-        assertEquals(Ampel.ROT, Surplus.ampel(vals(2600.0, 800.0, grid = 0.0, batt = 1800.0, measured = false), 1500, now, now).ampel)
+        // Akku nur zurückgerechnet (PV + Netz − Haus) → zählt nicht
+        assertEquals(Ampel.GELB to "Ausgeglichen", text(vals(2600.0, 800.0, grid = 0.0, batt = 1800.0, measured = false)))
+    }
+
+    private fun counters(buy: Double?, feed: Double?, ch: Double? = 1.0, dis: Double? = 1.0) =
+        de.isolarwidget.data.cache.PvValues(pvPowerW = 1200.0, batterySocPct = 50.0, gridPowerW = null, dailyYieldKwh = 1.0,
+            gridBuyTodayKwh = buy, feedInTodayKwh = feed, batteryChargeTodayKwh = ch, batteryDischargeTodayKwh = dis)
+
+    /** Onurs Fall: 2,6 kW Bezug, Anlage liefert keine Netzleistung → aus Tageszählern 0,65 kWh in 15 min = 2,6 kW. */
+    @Test fun counterRateFromDailyCounters() {
+        val t0 = now - 15 * 60_000L
+        val r = de.isolarwidget.logic.CounterRate.from(counters(5.00, 0.20), t0, counters(5.65, 0.20), now)
+        assertEquals(2600.0, r.gridW!!, 0.5)
+        assertEquals(Ampel.ROT to "Netzbezug 2,6 kW", text(vals(1200.0, 3800.0, grid = r.gridW, batt = 0.0)))
+        // Einspeisung
+        assertEquals(-1200.0, de.isolarwidget.logic.CounterRate.from(counters(5.0, 0.2), t0, counters(5.0, 0.5), now).gridW!!, 0.5)
+        // Akku entlädt 900 W
+        assertEquals(-900.0, de.isolarwidget.logic.CounterRate.from(counters(5.0, 0.2, 1.0, 1.0), t0, counters(5.0, 0.2, 1.0, 1.225), now).batteryW!!, 0.5)
+    }
+
+    @Test fun counterRateFromMinuteFrames() {
+        val cr = de.isolarwidget.logic.CounterRate
+        fun f(min: Int, buy: Double, feed: Double) = de.isolarwidget.logic.CounterRate.Companion.Frame(now - min * 60_000L, buy, feed, 1.0, 1.0)
+        // 30 min, 1,3 kWh Bezug → 2,6 kW, gleich beim ersten Abruf
+        val r = cr.fromFrames(listOf(f(30, 5.0, 0.2), f(25, 5.2, 0.2), f(0, 6.3, 0.2)))
+        assertEquals(2600.0, r.gridW!!, 0.5)
+        // 20 min ohne Bewegung → wirklich 0 W; nur 5 min ohne Bewegung → keine Aussage
+        assertEquals(0.0, cr.fromFrames(listOf(f(20, 5.0, 0.2), f(0, 5.0, 0.2))).gridW!!, 0.01)
+        assertNull(cr.fromFrames(listOf(f(5, 5.0, 0.2), f(0, 5.0, 0.2))).gridW)
+        // Mitternacht (Zähler springt zurück) → keine Aussage
+        assertNull(cr.fromFrames(listOf(f(20, 9.0, 0.2), f(0, 0.1, 0.0))).gridW)
+    }
+
+    @Test fun counterRateRejectsUnclearCases() {
+        val cr = de.isolarwidget.logic.CounterRate
+        // nichts bewegt: 0 W lässt sich nicht von „noch nicht aktualisiert“ unterscheiden
+        assertNull(cr.from(counters(5.0, 0.2), now - 15 * 60_000L, counters(5.0, 0.2), now).gridW)
+        // neuer Tag (Zähler springt zurück), zu kurzer oder zu langer Abstand
+        assertNull(cr.from(counters(9.0, 0.2), now - 15 * 60_000L, counters(0.1, 0.0), now).gridW)
+        assertNull(cr.from(counters(5.0, 0.2), now - 60_000L, counters(5.1, 0.2), now).gridW)
+        assertNull(cr.from(counters(5.0, 0.2), now - 60 * 60_000L, counters(6.0, 0.2), now).gridW)
+        assertNull(cr.from(counters(null, 0.2), now - 15 * 60_000L, counters(5.0, 0.2), now).gridW)
     }
 
     @Test fun quotas() {

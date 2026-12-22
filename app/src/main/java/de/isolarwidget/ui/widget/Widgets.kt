@@ -251,10 +251,12 @@ private fun MiddleBlock(s: PvSnapshot) {
     val v = s.values
     val amp = Surplus.ampel(v, cfg.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
     val (ampColor, _) = ampelLabel(amp)
-    // Kurz, damit es neben der Pille passt: „1,8 kW übrig“, „0,4 kW knapp“, „1,2 kW Bezug“
+    // Neben der Pille: „Einspeisung 1,8 kW“, „Netzbezug 2,0 kW“, „In Batterie 1,1 kW“
     val ampText = Format.ampel(amp, short = true)
     val lit = when (amp.ampel) { Ampel.ROT -> 0; Ampel.GELB -> 1; Ampel.GRUEN -> 2; Ampel.GRAU -> -1 }
+    // Prognose eingeschaltet, aber keine Daten (offline, Fehler, Standort fehlt): „Keine Prognose“ statt raten
     val rec = SunForecast.recommend(LocalOutlook.current.days, LocalDateTime.now())
+        ?: if (cfg.forecast.enabled) de.isolarwidget.logic.Recommendation.NO_FORECAST else null
     // Mit Empfehlung etwas kleinere Kreise, damit der Text links Platz hat
     val ring = (realHeight() - WIDE_FULL - 22.dp).coerceIn(40.dp, if (rec != null) 52.dp else 62.dp)
     val leftW = realWidth() - 36.dp - ring * 2 - 18.dp
@@ -272,10 +274,11 @@ private fun MiddleBlock(s: PvSnapshot) {
                 val col = levelColor(rec.level)
                 Spacer(GlanceModifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val icon = if (rec.chancePct != null) 34.dp else 26.dp
+                    val icon = if (rec.chancePct != null || rec.noData) 34.dp else 26.dp
                     Image(
                         provider = ImageProvider(
                             if (rec.chancePct != null) WidgetGraphics.ring(rec.chancePct.toDouble(), (34 * density).toInt(), intArrayOf(col.toArgbInt()), st.ringTrack, st.ringText)
+                            else if (rec.noData) WidgetGraphics.ring(null, (34 * density).toInt(), intArrayOf(col.toArgbInt()), st.ringTrack, st.ringText)
                             else WidgetGraphics.weather(rec.level.ordinal, (26 * density).toInt(), col.toArgbInt()),
                         ),
                         contentDescription = rec.chancePct?.let { "Wasch-Chance $it Prozent" }, modifier = GlanceModifier.size(icon),
@@ -283,14 +286,21 @@ private fun MiddleBlock(s: PvSnapshot) {
                     Spacer(GlanceModifier.width(6.dp))
                     val textW = leftW - icon - 6.dp
                     Column {
-                        Text(rec.headline, style = TextStyle(color = ColorProvider(col), fontSize = fitSp(longestOfTwoLines(rec.headline), textW, 14f, bold = true), fontWeight = FontWeight.Bold), maxLines = 2)
-                        Text(rec.sub, style = TextStyle(color = st.label, fontSize = fitSp(longestOfTwoLines(rec.sub), textW, 9f)), maxLines = 2)
+                        if (rec.detail == null) {
+                            Text(rec.headline, style = TextStyle(color = ColorProvider(col), fontSize = fitSp(longestOfTwoLines(rec.headline), textW, 14f, bold = true), fontWeight = FontWeight.Bold), maxLines = 2)
+                            Text(rec.sub, style = TextStyle(color = st.label, fontSize = fitSp(longestOfTwoLines(rec.sub), textW, 9f)), maxLines = 2)
+                        } else {
+                            // Neue Empfehlung: kurze Kopfzeile + zwei kleine Zeilen (Chance, guter Bereich/Grund/Ausblick)
+                            Text(rec.headline, style = TextStyle(color = ColorProvider(col), fontSize = fitSp(rec.headline, textW, 14f, bold = true), fontWeight = FontWeight.Bold), maxLines = 1)
+                            val smallSp = fitSp(listOf(rec.sub, rec.detail).maxByOrNull { it.length }!!, textW, 9f)
+                            Text(rec.sub, style = TextStyle(color = st.label, fontSize = smallSp), maxLines = 1)
+                            val dc = rec.detailLevel?.let { ColorProvider(levelColor(it)) } ?: st.label
+                            Text(rec.detail, style = TextStyle(color = dc, fontSize = smallSp), maxLines = 1)
+                        }
                     }
                 }
             } else {
-                val headline = when (amp.ampel) {
-                    Ampel.GRUEN -> "Strom übrig"; Ampel.GELB -> "Wenig übrig"; Ampel.ROT -> "Kein Überschuss"; Ampel.GRAU -> "Nicht aktuell"
-                }
+                val headline = Format.ampelHeadline(amp)
                 val headColor = if (st.dark) ampColor else Color(red = ampColor.red * 0.62f, green = ampColor.green * 0.62f, blue = ampColor.blue * 0.62f, alpha = 1f)
                 Spacer(GlanceModifier.height(4.dp))
                 Text(headline, style = TextStyle(color = ColorProvider(headColor), fontSize = fitSp(headline, leftW, 15f, bold = true), fontWeight = FontWeight.Bold), maxLines = 1)
@@ -456,7 +466,7 @@ private val YELLOW = Color(0xFFF4C95D)
 private val RED = Color(0xFFF07F4F)
 private val GRAY = Color(0xFF8B989B)
 
-/** Farbe und kurzer Text der Ampel („Überschuss 1,9 kW“, „Bezug 1,2 kW“, „Akku versorgt 1,2 kW“). */
+/** Farbe und kurzer Text der Ampel („Einspeisung 1,8 kW“, „Netzbezug 2,0 kW“, „Aus Batterie 900 W“). */
 private fun ampelLabel(a: de.isolarwidget.logic.AmpelState): Pair<Color, String> = when (a.ampel) {
     Ampel.GRUEN -> GREEN
     Ampel.GELB -> YELLOW
@@ -615,17 +625,8 @@ class NowWidget : CacheWidget() {
         val v = s.values
         val amp = Surplus.ampel(v, cfg.ampelGreenW, s.lastUpdatedEpochMs, System.currentTimeMillis())
         val (color, _) = ampelLabel(amp)
-        val headline = when (amp.ampel) {
-            Ampel.GRUEN -> "Strom übrig"
-            Ampel.GELB -> "Wenig übrig"
-            Ampel.ROT -> "Kein Überschuss"
-            Ampel.GRAU -> "Nicht aktuell"
-        }
-        val sub = when (amp.ampel) {
-            Ampel.GRUEN, Ampel.GELB -> "${Format.powerShort(amp.surplusW)} Überschuss"
-            Ampel.ROT -> Format.ampel(amp, short = true)
-            Ampel.GRAU -> "Ampel antippen zum Aktualisieren"
-        }
+        val headline = Format.ampelHeadline(amp)
+        val sub = if (amp.flow == de.isolarwidget.logic.PowerFlow.NICHT_AKTUELL) "Ampel antippen zum Aktualisieren" else Format.ampel(amp)
         val headColor = if (st.dark) color else Color(red = color.red * 0.62f, green = color.green * 0.62f, blue = color.blue * 0.62f, alpha = 1f)
         val lit = when (amp.ampel) { Ampel.ROT -> 0; Ampel.GELB -> 1; Ampel.GRUEN -> 2; Ampel.GRAU -> -1 }
         val (stand, standColor) = standLine(s)

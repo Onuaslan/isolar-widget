@@ -35,24 +35,32 @@ object Format {
     }
 
     /**
-     * Text zur Ampel. Lang: „Überschuss 1,9 kW“, „Bezug 1,2 kW“, „Akku versorgt 1,2 kW“.
-     * Kurz (neben der Pille im 4×3): „1,9 kW übrig“, „1,2 kW Bezug“, „1,2 kW aus Akku“.
+     * Zeile zur Ampel: „Einspeisung 1,8 kW“, „Netzbezug 2,0 kW“, „Aus Batterie 900 W“, „In Batterie 1,1 kW“,
+     * „Ausgeglichen“, „Netzwert fehlt“, „nicht aktuell“. [short] bleibt für Aufrufer erhalten, Texte sind schon kurz.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun ampel(a: de.isolarwidget.logic.AmpelState, short: Boolean = false): String {
-        val p = when (a.ampel) {
-            de.isolarwidget.logic.Ampel.GRUEN, de.isolarwidget.logic.Ampel.GELB -> powerShort(a.surplusW)
-            else -> powerShort(a.deficitW)
+        val p = powerShort(a.powerW)
+        return when (a.flow) {
+            de.isolarwidget.logic.PowerFlow.EINSPEISUNG -> "Einspeisung $p"
+            de.isolarwidget.logic.PowerFlow.NETZBEZUG -> "Netzbezug $p"
+            de.isolarwidget.logic.PowerFlow.AUS_BATTERIE -> "Aus Batterie $p"
+            de.isolarwidget.logic.PowerFlow.IN_BATTERIE -> "In Batterie $p"
+            de.isolarwidget.logic.PowerFlow.AUSGEGLICHEN -> "Ausgeglichen"
+            de.isolarwidget.logic.PowerFlow.KEIN_NETZWERT -> "Netzwert fehlt"
+            de.isolarwidget.logic.PowerFlow.NICHT_AKTUELL -> "nicht aktuell"
         }
-        return when (a.ampel) {
-            de.isolarwidget.logic.Ampel.GRUEN -> if (short) "$p übrig" else "Überschuss $p"
-            de.isolarwidget.logic.Ampel.GELB -> if (short) "$p knapp" else "Knapp $p"
-            de.isolarwidget.logic.Ampel.GRAU -> "nicht aktuell"
-            de.isolarwidget.logic.Ampel.ROT -> when (a.deficit) {
-                de.isolarwidget.logic.Deficit.NETZ -> if (short) "$p Bezug" else "Bezug $p"
-                de.isolarwidget.logic.Deficit.AKKU -> if (short) "$p aus Akku" else "Akku versorgt $p"
-                de.isolarwidget.logic.Deficit.UNBEKANNT -> "kein Überschuss"
-            }
-        }
+    }
+
+    /** Große Überschrift zur Ampel („Jetzt“-Widget, 4×3 ohne Prognose). */
+    fun ampelHeadline(a: de.isolarwidget.logic.AmpelState): String = when (a.flow) {
+        de.isolarwidget.logic.PowerFlow.EINSPEISUNG -> "Einspeisung"
+        de.isolarwidget.logic.PowerFlow.NETZBEZUG -> "Netzbezug"
+        de.isolarwidget.logic.PowerFlow.AUS_BATTERIE -> "Aus Batterie"
+        de.isolarwidget.logic.PowerFlow.IN_BATTERIE -> "In Batterie"
+        de.isolarwidget.logic.PowerFlow.AUSGEGLICHEN -> "Ausgeglichen"
+        de.isolarwidget.logic.PowerFlow.KEIN_NETZWERT -> "Keine Daten"
+        de.isolarwidget.logic.PowerFlow.NICHT_AKTUELL -> "Nicht aktuell"
     }
 
     /** Kurz mit einer Nachkommastelle: "2,8 kW" bzw. "606 W" (Widget, Hinweise, Kachel). */

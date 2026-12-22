@@ -1,5 +1,7 @@
 package de.isolarwidget.data
 
+import de.isolarwidget.logic.CounterRate
+
 import android.content.Context
 import android.net.Uri
 import de.isolarwidget.data.api.ApiClient
@@ -89,6 +91,10 @@ class PvRepository private constructor(context: Context) {
 
     // ---------- Sync ----------
 
+    /** Woher der Netzwert beim letzten Abruf kam (für die Diagnose). */
+    @Volatile var lastSource: String = "noch kein Abruf"
+        private set
+
     /** Holt Werte und schreibt den Cache. Wirft nie; Fehler landen als STALE/ERROR im Cache. */
     suspend fun sync(): Result<PvValues> {
         val plantId = store.plantId
@@ -105,13 +111,31 @@ class PvRepository private constructor(context: Context) {
                 }).unwrap().resultData()
                 val values = RealtimeParser.parse(data, plantId, false)
                 val (devGrid, devBatt) = deviceData(api, bearer, plantId)
-                val grid = (values.gridPowerW ?: devGrid)?.let { if (store.invertGridSign) -it else it }
-                // Fallback Energiebilanz: PV + Netz = Haus + Batterie(laden)
-                val batt = devBatt ?: run {
-                    val pv = values.pvPowerW; val load = values.loadPowerW
-                    if (grid != null && pv != null && load != null) pv + grid - load else null
+                // Ersatz, wenn die Anlage keine Momentanleistung liefert: gemessene Tageszähler (Bezug/Einspeisung,
+                // Akku laden/entladen) seit dem letzten Abruf → mittlere Leistung. Keine Schätzung aus PV − Haus.
+                val prev = cache.current().values
+                val nowMs = System.currentTimeMillis()
+                val moved = CounterRate.moved(prev, values)
+                // Basis = letzter Zeitpunkt, an dem die Zähler neu waren (Cloud zählt oft nur alle 5 min weiter)
+                val countersAt = if (moved) nowMs else prev?.countersAtMs ?: nowMs
+                val rate = if (moved) CounterRate.from(prev, prev?.countersAtMs, values, nowMs) else CounterRate(null, null)
+                val measured = (values.gridPowerW ?: devGrid)?.let { if (store.invertGridSign) -it else it }
+                // Zähler noch nicht weitergezählt: letzten Zählerwert bis 20 min weiterverwenden
+                val carried = prev?.gridPowerW?.takeIf { prev.gridFromCounters && prev.countersAtMs?.let { nowMs - it <= 20 * 60_000L } == true }
+                // Sofort ab dem ersten Abruf: Zählerstände der letzten 40 min aus den Minutendaten der Cloud
+                val frames = if (measured == null || devBatt == null) counterFrames(api, bearer, plantId) else CounterRate(null, null)
+                val grid = measured ?: frames.gridW ?: rate.gridW ?: carried
+                val fromCounters = measured == null && grid != null
+                val batt = devBatt ?: frames.batteryW ?: rate.batteryW ?: prev?.batteryPowerW?.takeIf { carried != null && prev.batteryMeasured }
+                lastSource = when {
+                    values.gridPowerW != null -> "Anlage (83549/83328)"
+                    devGrid != null -> "Gerät typ ${store.deviceType} (13149/13121)"
+                    frames.gridW != null -> "Tageszähler 83102/83072 aus Minutendaten (Mittel der letzten Minuten)"
+                    fromCounters -> "Tageszähler 83102/83072 (Mittel seit letztem Abruf)"
+                    else -> "keine Quelle lieferte Werte"
                 }
-                values.copy(gridPowerW = grid, batteryPowerW = batt, batteryMeasured = devBatt != null)
+                values.copy(gridPowerW = grid, batteryPowerW = batt, batteryMeasured = batt != null,
+                    countersAtMs = countersAt, gridFromCounters = fromCounters)
             }
         }
         val curve = if (result.isSuccess && plantId != null) loadCurve(plantId, cache.current().curve) else null
@@ -119,6 +143,23 @@ class PvRepository private constructor(context: Context) {
             .onFailure { cache.saveFailure(describe(it)) }
         return result
     }
+
+    /** Minutendaten (5 min) der Tageszähler der letzten 40 min → mittlere Netz-/Akkuleistung. Fehler: keine Werte. */
+    private suspend fun counterFrames(api: IsolarApi, bearer: String, plantId: String): CounterRate = runCatching {
+        val now = java.time.LocalDateTime.now()
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
+        // nicht über Mitternacht zurück, dort springen die Tageszähler auf 0
+        val start = maxOf(now.minusMinutes(40), now.toLocalDate().atStartOfDay())
+        val data = api.minuteData(store.credentials.secretKey, bearer, body {
+            putJsonArray("ps_id_list") { add(JsonPrimitive(plantId)) }
+            put("points", RealtimeParser.COUNTER_POINTS.joinToString(",") { "p$it" })
+            put("start_time_stamp", start.format(fmt))
+            put("end_time_stamp", now.format(fmt))
+            put("minute_interval", "5")
+            put("is_get_point_dict", "0")
+        }).unwrap().resultData()
+        CounterRate.fromFrames(RealtimeParser.parseCounterFrames(data))
+    }.onFailure { if (it is AuthException) throw it }.getOrElse { CounterRate(null, null) }
 
     // ---------- Tageskurve ----------
 
@@ -227,10 +268,11 @@ class PvRepository private constructor(context: Context) {
         }
     }
 
-    /** Bevorzugt Energiespeichersystem (14), sonst Wechselrichter (1), sonst Zähler (7). */
-    private fun pickDevice(list: List<Device>): Device? =
-        listOf(14, 1, 7).firstNotNullOfOrNull { t -> list.firstOrNull { it.type == t } }
+    /** Reihenfolge beim Suchen: Energiespeichersystem/Hybrid (14), Wechselrichter (1), Zähler (7), dann alle anderen. */
+    private fun candidates(list: List<Device>): List<Device> =
+        list.sortedBy { listOf(14, 1, 7).indexOf(it.type).let { i -> if (i < 0) 99 else i } }
 
+    private fun pickDevice(list: List<Device>): Device? = candidates(list).firstOrNull()
     private suspend fun deviceRealtime(api: IsolarApi, bearer: String, d: Device, points: List<String>, dict: Boolean) =
         api.deviceRealtimeData(store.credentials.secretKey, bearer, body {
             put("device_type", d.type)
@@ -239,13 +281,29 @@ class PvRepository private constructor(context: Context) {
             if (dict) put("is_get_point_dict", "1")
         }).unwrap().resultData()
 
-    /** Netz- und Batterieleistung aus Gerätedaten; null-Werte, wenn nicht verfügbar. */
+    /**
+     * Netz- und Batterieleistung aus Gerätedaten; null-Werte, wenn nicht verfügbar.
+     * Gemerkt wird nur ein Gerät, das wirklich Netzwerte (13149/13121) liefert. Liefert das gemerkte Gerät nichts mehr,
+     * wird beim nächsten Abruf neu gesucht (früher blieb ein falsch gewähltes Gerät für immer hängen → „Netzwert fehlt“).
+     */
     private suspend fun deviceData(api: IsolarApi, bearer: String, plantId: String): Pair<Double?, Double?> = runCatching {
         val cachedKey = store.deviceKey
-        val device = if (cachedKey != null) Device(cachedKey, store.deviceType, "")
-        else pickDevice(devices(api, bearer, plantId))?.also { store.deviceKey = it.psKey; store.deviceType = it.type }
-        device?.let { RealtimeParser.parseDevice(deviceRealtime(api, bearer, it, RealtimeParser.DEVICE_POINTS, false)) }
-            ?: (null to null)
+        if (cachedKey != null) {
+            val r = RealtimeParser.parseDevice(deviceRealtime(api, bearer, Device(cachedKey, store.deviceType, ""), RealtimeParser.DEVICE_POINTS, false))
+            if (r.first != null) return@runCatching r
+            store.deviceKey = null
+        }
+        var batteryOnly: Pair<Double?, Double?> = null to null
+        for (d in candidates(devices(api, bearer, plantId))) {
+            val r = runCatching { RealtimeParser.parseDevice(deviceRealtime(api, bearer, d, RealtimeParser.DEVICE_POINTS, false)) }
+                .onFailure { if (it is AuthException) throw it }.getOrNull() ?: continue
+            if (r.first != null) {
+                store.deviceKey = d.psKey; store.deviceType = d.type
+                return@runCatching r
+            }
+            if (batteryOnly.second == null && r.second != null) batteryOnly = r
+        }
+        batteryOnly
     }.onFailure { if (it is AuthException) throw it }.getOrElse { null to null }
 
     /**
@@ -272,6 +330,7 @@ class PvRepository private constructor(context: Context) {
                         val d = dict[k.drop(1)]
                         "$k ${d?.str("point_name").orEmpty()} = $v ${d?.str("point_unit").orEmpty()}".trim()
                     }.joinToString("\n").ifEmpty { "Keine Messpunkte mit Werten" }
+                    .plus("\n\nNetzwert zuletzt aus: $lastSource")
                     .plus("\n\n" + diagnoseDevices(api, bearer, plantId))
             }
         }.getOrElse { describe(it) }
@@ -280,12 +339,15 @@ class PvRepository private constructor(context: Context) {
     private suspend fun diagnoseDevices(api: IsolarApi, bearer: String, plantId: String): String = runCatching {
         val list = devices(api, bearer, plantId)
         val header = "Geräte:\n" + list.joinToString("\n") { "typ ${it.type} ${it.name} (${it.psKey})" }
-        val d = pickDevice(list) ?: return@runCatching header
-        val data = deviceRealtime(api, bearer, d, RealtimeParser.DEVICE_POINTS, true)
-        val point = RealtimeParser.deviceMap(data)
-        val values = point?.keys?.filter { it.startsWith("p") && it.drop(1).all(Char::isDigit) }?.sorted()
-            ?.joinToString("\n") { "$it = ${point.str(it)}" }.orEmpty()
-        "$header\n\nGerät typ ${d.type}:\n$values"
+        val parts = candidates(list).take(4).map { d ->
+            runCatching {
+                val point = RealtimeParser.deviceMap(deviceRealtime(api, bearer, d, RealtimeParser.DEVICE_POINTS, true))
+                val values = point?.keys?.filter { it.startsWith("p") && it.drop(1).all(Char::isDigit) }?.sorted()
+                    ?.joinToString("\n") { "$it = ${point.str(it)}" }.orEmpty().ifEmpty { "keine Werte" }
+                "Gerät typ ${d.type}:\n$values"
+            }.getOrElse { "Gerät typ ${d.type}: ${describe(it)}" }
+        }
+        (listOf(header) + parts).joinToString("\n\n")
     }.getOrElse { "Geräte: ${describe(it)}" }
 
     /** Führt einen Aufruf aus; bei Auth-Fehler genau einmal Token erneuern und wiederholen. */

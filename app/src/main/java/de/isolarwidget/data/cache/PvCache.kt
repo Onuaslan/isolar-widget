@@ -32,6 +32,8 @@ class PvCache(context: Context) {
         it.putOrRemove(LOAD, values.loadPowerW)
         it.putOrRemove(BATT_POWER, values.batteryPowerW)
         it[BATT_MEASURED] = values.batteryMeasured
+        if (values.countersAtMs == null) it.remove(COUNTERS_AT) else it[COUNTERS_AT] = values.countersAtMs
+        it[GRID_FROM_COUNTERS] = values.gridFromCounters
         it.putOrRemove(CONSUMPTION, values.consumptionTodayKwh)
         it.putOrRemove(BUY, values.gridBuyTodayKwh)
         it.putOrRemove(FEED, values.feedInTodayKwh)
@@ -69,6 +71,7 @@ class PvCache(context: Context) {
             pvPowerW = this[PV], batterySocPct = this[SOC], gridPowerW = this[GRID], dailyYieldKwh = this[YIELD],
             loadPowerW = this[LOAD], batteryPowerW = this[BATT_POWER], batteryMeasured = this[BATT_MEASURED] ?: true, consumptionTodayKwh = this[CONSUMPTION], gridBuyTodayKwh = this[BUY],
             feedInTodayKwh = this[FEED], batteryChargeTodayKwh = this[CHARGE], batteryDischargeTodayKwh = this[DISCHARGE],
+            countersAtMs = this[COUNTERS_AT], gridFromCounters = this[GRID_FROM_COUNTERS] == true,
         ) else null,
         lastUpdatedEpochMs = this[UPDATED],
         lastAttemptEpochMs = this[ATTEMPT],
@@ -91,6 +94,8 @@ class PvCache(context: Context) {
         private val FEED = doublePreferencesKey("feed_in_today_kwh")
         private val CHARGE = doublePreferencesKey("battery_charge_today_kwh")
         private val DISCHARGE = doublePreferencesKey("battery_discharge_today_kwh")
+        private val COUNTERS_AT = longPreferencesKey("counters_at_ms")
+        private val GRID_FROM_COUNTERS = booleanPreferencesKey("grid_from_counters")
         private val CURVE = stringPreferencesKey("day_curve")
         private val HAS_VALUES = booleanPreferencesKey("has_values")
         private val UPDATED = longPreferencesKey("last_updated_epoch_ms")

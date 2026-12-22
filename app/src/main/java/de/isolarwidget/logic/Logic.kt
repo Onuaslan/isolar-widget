@@ -14,65 +14,136 @@ import kotlin.math.max
 /** Ampel im Widget: wie sehr sich zusätzliche Verbraucher gerade lohnen. */
 enum class Ampel { GRUEN, GELB, ROT, GRAU }
 
-/** Woher das Haus gerade den fehlenden Strom nimmt (nur bei rot sinnvoll). */
-enum class Deficit { NETZ, AKKU, UNBEKANNT }
+/** Wohin der Strom gerade fließt; bestimmt Text und Farbe der Ampel. */
+enum class PowerFlow {
+    /** Es wird ins Netz eingespeist (echter Überschuss). */
+    EINSPEISUNG,
+    /** Strom kommt aus dem Netz. */
+    NETZBEZUG,
+    /** Der Akku versorgt das Haus, kein Netzbezug. */
+    AUS_BATTERIE,
+    /** PV lädt den Akku, keine Einspeisung. */
+    IN_BATTERIE,
+    /** Netz und Akku (fast) bei 0. */
+    AUSGEGLICHEN,
+    /** Die Anlage liefert keinen Netzwert: keine Aussage. */
+    KEIN_NETZWERT,
+    /** Werte zu alt. */
+    NICHT_AKTUELL,
+}
 
 data class AmpelState(
     val ampel: Ampel,
-    /** Überschuss in W, negativ = Haus braucht mehr, als PV liefert. */
+    /** Echter Überschuss in W = Einspeisung ins Netz; 0 ohne Einspeisung, null ohne Netzwert. */
     val surplusW: Double?,
-    val deficit: Deficit = Deficit.UNBEKANNT,
-    /** Leistung aus Netz bzw. Akku in W (positiv), passend zu [deficit]. */
-    val deficitW: Double? = null,
+    val flow: PowerFlow = PowerFlow.NICHT_AKTUELL,
+    /** Leistung, die zum [flow] gehört (Einspeisung, Bezug, Akku-Entladung/-Ladung), positiv in W. */
+    val powerW: Double? = null,
 )
 
 object Surplus {
     /** Werte älter als das gelten für die Ampel nicht mehr (grau). */
     const val MAX_AGE_MS = 15 * 60 * 1000L
 
-    /** Kleiner Netzbezug (Regel-Schwankung des Wechselrichters) zählt noch nicht als Bezug. */
+    /** Kleine Leistungen (Regel-Schwankung des Wechselrichters) zählen noch nicht als Bezug/Einspeisung/Laden. */
     const val GRID_TOLERANCE_W = 50.0
 
     /**
-     * Echter Überschuss aus der Energiebilanz am Hausanschluss: Einspeisung + Akku-Ladung − Netzbezug − Akku-Entladung.
-     * [gridW]: + Bezug / − Einspeisung, [batteryW]: + Laden / − Entladen.
-     * Bezieht das Haus Strom aus dem Netz, gibt es keinen Überschuss, egal was PV und Hauslast melden
-     * (die PV-Leistung der Anlage kann z. B. die Akku-Entladung mitzählen oder zu einem anderen Zeitpunkt stammen).
-     * Nur wenn keine Netzleistung vorliegt: PV − Hauslast als Notlösung.
+     * Überschuss gibt es nur, wenn wirklich eingespeist wird: Einspeisung in W.
+     * [gridW]: + Bezug / − Einspeisung. Ohne Netzwert keine Aussage (null), nie aus PV − Hauslast geraten.
      */
-    fun surplusW(pvW: Double?, loadW: Double?, gridW: Double?, batteryW: Double?): Double? {
-        if (gridW != null) {
-            if (gridW > GRID_TOLERANCE_W) return -gridW
-            return -gridW + (batteryW ?: 0.0)
-        }
-        return if (pvW == null || loadW == null) null else pvW - loadW
+    fun surplusW(gridW: Double?): Double? = when {
+        gridW == null -> null
+        gridW < -GRID_TOLERANCE_W -> -gridW
+        else -> 0.0
     }
 
-    /** Zurückgerechnete Akku-Leistung (PV + Netz − Haus) zählt nicht: sie hätte denselben Fehler wie PV − Haus. */
-    fun surplusW(v: PvValues?): Double? =
-        v?.let { surplusW(it.pvPowerW, it.loadPowerW, it.gridPowerW, it.batteryPowerW?.takeIf { _ -> it.batteryMeasured }) }
+    fun surplusW(v: PvValues?): Double? = surplusW(v?.gridPowerW)
 
+    /**
+     * Reihenfolge: Netzbezug > Einspeisung > Akku entlädt > Akku lädt > ausgeglichen.
+     * Akku zählt nur, wenn er gemessen ist (nicht aus PV + Netz − Haus zurückgerechnet).
+     */
     fun ampel(v: PvValues?, greenFromW: Int, updatedMs: Long?, nowMs: Long): AmpelState {
-        val a = ampelFor(surplusW(v), greenFromW, updatedMs, nowMs)
-        if (a.ampel != Ampel.ROT || v == null) return a
-        val grid = v.gridPowerW
+        if (v == null || updatedMs == null || nowMs - updatedMs > MAX_AGE_MS) return AmpelState(Ampel.GRAU, null, PowerFlow.NICHT_AKTUELL)
+        val grid = v.gridPowerW ?: return AmpelState(Ampel.GRAU, null, PowerFlow.KEIN_NETZWERT)
         val batt = v.batteryPowerW?.takeIf { v.batteryMeasured }
+        val s = surplusW(grid)
         return when {
-            // Netzbezug nur aus echter Netzleistung, nie aus Haus − PV
-            grid != null && grid > GRID_TOLERANCE_W -> a.copy(deficit = Deficit.NETZ, deficitW = grid)
-            batt != null && batt < -GRID_TOLERANCE_W -> a.copy(deficit = Deficit.AKKU, deficitW = -batt)
-            else -> a
+            grid > GRID_TOLERANCE_W -> AmpelState(Ampel.ROT, s, PowerFlow.NETZBEZUG, grid)
+            grid < -GRID_TOLERANCE_W -> AmpelState(if (-grid >= greenFromW) Ampel.GRUEN else Ampel.GELB, s, PowerFlow.EINSPEISUNG, -grid)
+            batt != null && batt < -GRID_TOLERANCE_W -> AmpelState(Ampel.ROT, s, PowerFlow.AUS_BATTERIE, -batt)
+            batt != null && batt > GRID_TOLERANCE_W -> AmpelState(Ampel.GRUEN, s, PowerFlow.IN_BATTERIE, batt)
+            else -> AmpelState(Ampel.GELB, s, PowerFlow.AUSGEGLICHEN, 0.0)
         }
     }
+}
 
-    fun ampelFor(s: Double?, greenFromW: Int, updatedMs: Long?, nowMs: Long): AmpelState {
-        if (s == null || updatedMs == null || nowMs - updatedMs > MAX_AGE_MS) return AmpelState(Ampel.GRAU, s)
-        val a = when {
-            s >= greenFromW -> Ampel.GRUEN
-            s > 0 -> Ampel.GELB
-            else -> Ampel.ROT
+/**
+ * Mittlere Leistung aus gemessenen Tageszählern zwischen zwei Abrufen. Ersatz, wenn die Anlage keine
+ * Momentanleistung fürs Netz liefert. Nur gültig bei 4–40 min Abstand am selben Tag und wenn sich ein Zähler bewegt hat
+ * (sonst lässt sich „0 W“ nicht von „Zähler noch nicht aktualisiert“ unterscheiden).
+ */
+data class CounterRate(val gridW: Double?, val batteryW: Double?) {
+    companion object {
+        const val MIN_MS = 4 * 60_000L
+        const val MAX_MS = 40 * 60_000L
+
+        /** kWh-Zuwachs → W; null bei Lücke, Rücksprung (neuer Tag) oder falschem Abstand. */
+        fun watts(prevKwh: Double?, curKwh: Double?, dtMs: Long): Double? {
+            if (prevKwh == null || curKwh == null || dtMs !in MIN_MS..MAX_MS || curKwh < prevKwh) return null
+            return (curKwh - prevKwh) * 1000.0 * 3_600_000.0 / dtMs
         }
-        return AmpelState(a, s)
+
+        /** Differenz zweier Zähler (a − b) in W, wenn beide lesbar sind und sich mindestens einer bewegt hat. */
+        private fun net(aPrev: Double?, aCur: Double?, bPrev: Double?, bCur: Double?, dtMs: Long): Double? {
+            val a = watts(aPrev, aCur, dtMs) ?: return null
+            val b = watts(bPrev, bCur, dtMs) ?: return null
+            if (a == 0.0 && b == 0.0) return null
+            return a - b
+        }
+
+        /** Mindestspanne der Minutendaten; ohne Zählerbewegung über [ZERO_SPAN_MS] gilt wirklich ≈ 0 W. */
+        const val MIN_SPAN_MS = 9 * 60_000L
+        const val ZERO_SPAN_MS = 15 * 60_000L
+
+        /** Ein Zeitpunkt aus den 5-Minuten-Daten der Cloud: Zählerstände in kWh. */
+        data class Frame(val ms: Long, val buy: Double?, val feed: Double?, val charge: Double?, val discharge: Double?)
+
+        /**
+         * Aus den Minutendaten der letzten ≈ 40 min (Zeitstempel der Cloud): mittlere Leistung zwischen dem ältesten und
+         * dem neuesten Zählerstand. Klappt schon beim ersten Abruf. Bewegt sich ein Zählerpaar über ≥ 15 min nicht,
+         * fließt dort wirklich (fast) nichts → 0 W.
+         */
+        fun fromFrames(frames: List<Frame>): CounterRate {
+            fun pair(a: (Frame) -> Double?, b: (Frame) -> Double?): Double? {
+                val f = frames.filter { a(it) != null && b(it) != null }.sortedBy { it.ms }
+                val last = f.lastOrNull() ?: return null
+                val first = f.firstOrNull { last.ms - it.ms <= MAX_MS } ?: return null
+                val dt = last.ms - first.ms
+                if (dt < MIN_SPAN_MS) return null
+                val da = a(last)!! - a(first)!!; val db = b(last)!! - b(first)!!
+                if (da < 0 || db < 0) return null
+                if (da == 0.0 && db == 0.0) return if (dt >= ZERO_SPAN_MS) 0.0 else null
+                return (da - db) * 1000.0 * 3_600_000.0 / dt
+            }
+            return CounterRate(pair(Frame::buy, Frame::feed), pair(Frame::charge, Frame::discharge))
+        }
+
+        /** Haben sich die Tageszähler seit [prev] bewegt? */
+        fun moved(prev: PvValues?, cur: PvValues): Boolean = prev == null ||
+            prev.gridBuyTodayKwh != cur.gridBuyTodayKwh || prev.feedInTodayKwh != cur.feedInTodayKwh ||
+            prev.batteryChargeTodayKwh != cur.batteryChargeTodayKwh || prev.batteryDischargeTodayKwh != cur.batteryDischargeTodayKwh
+
+        /** [prevMs] = Zeitpunkt, an dem die Zählerstände in [prev] zuletzt neu waren. */
+        fun from(prev: PvValues?, prevMs: Long?, cur: PvValues, nowMs: Long): CounterRate {
+            if (prev == null || prevMs == null) return CounterRate(null, null)
+            val dt = nowMs - prevMs
+            return CounterRate(
+                gridW = net(prev.gridBuyTodayKwh, cur.gridBuyTodayKwh, prev.feedInTodayKwh, cur.feedInTodayKwh, dt),
+                batteryW = net(prev.batteryChargeTodayKwh, cur.batteryChargeTodayKwh, prev.batteryDischargeTodayKwh, cur.batteryDischargeTodayKwh, dt),
+            )
+        }
     }
 }
 
