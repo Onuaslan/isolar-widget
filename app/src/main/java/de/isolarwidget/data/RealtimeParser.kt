@@ -51,8 +51,34 @@ object RealtimeParser {
             val x = p.num("p$a"); val y = p.num("p$b")
             return if (x == null && y == null) null else (x ?: 0.0) - (y ?: 0.0)
         }
-        return diff(DEV_PURCHASED, DEV_EXPORT) to diff(DEV_BATT_CHARGE, DEV_BATT_DISCHARGE)
+        return diff(DEV_PURCHASED, DEV_EXPORT) to batteryW(p.num("p$DEV_BATT_CHARGE"), p.num("p$DEV_BATT_DISCHARGE"))
     }
+
+    /** Akku aus Laden/Entladen. Kommt nur einer der beiden und der ist 0, könnte der andere gerade fließen → keine Aussage. */
+    private fun batteryW(charge: Double?, discharge: Double?): Double? = when {
+        charge != null && discharge != null -> charge - discharge
+        charge != null && charge != 0.0 -> charge
+        discharge != null && discharge != 0.0 -> -discharge
+        else -> null
+    }
+
+    /** Rohwerte Laden/Entladen und Messzeitpunkt des Geräts für das Abruf-Protokoll. */
+    fun batteryRaw(resultData: JsonObject): String {
+        val p = deviceMap(resultData) ?: return "keine Werte"
+        return "13126=${p.str("p$DEV_BATT_CHARGE") ?: "–"} 13150=${p.str("p$DEV_BATT_DISCHARGE") ?: "–"}${timeText(p)}"
+    }
+
+    /** getOpenPointInfo → (Nummer, Name). Der Name heißt je nach API-Version unterschiedlich. */
+    fun parseOpenPoints(resultData: JsonObject): List<Pair<String, String>> =
+        (resultData["pageList"] as? JsonArray).orEmpty().mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val id = o.str("point_id") ?: return@mapNotNull null
+            id to (o.str("point_name") ?: o.str("point_name_en") ?: o.str("point_name_cn")).orEmpty()
+        }
+
+    /** Zeitangaben, die iSolarCloud zu den Werten mitliefert (Feldname je nach Anlage), sonst leer. */
+    fun timeText(point: JsonObject?): String = point?.keys.orEmpty().filter { "time" in it.lowercase() }
+        .mapNotNull { k -> point!!.str(k)?.takeIf { it.isNotBlank() && it != "--" }?.let { " $k=$it" } }.joinToString("")
 
     fun deviceMap(resultData: JsonObject): JsonObject? =
         (resultData["device_point_list"] as? JsonArray)?.firstNotNullOfOrNull { it.asPointMap() }
@@ -71,6 +97,19 @@ object RealtimeParser {
                     ?: return@mapNotNull null
                 fun kwh(p: String) = f.num("p$p")?.div(1000.0)
                 de.isolarwidget.logic.CounterRate.Companion.Frame(ms, kwh("83102"), kwh("83072"), kwh("83322"), kwh("83323"))
+            }
+        }
+    }
+
+    /** Minutendaten von PV und Haus → Messzeitpunkte, um das Alter der Live-Werte zu bestimmen. */
+    fun parsePowerFrames(resultData: JsonObject, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): List<de.isolarwidget.logic.CloudTime.Frame> {
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
+        return resultData.filterKeys { it != "point_dict" }.values.flatMap { series ->
+            (series as? JsonArray).orEmpty().mapNotNull { el ->
+                val f = el as? JsonObject ?: return@mapNotNull null
+                val ms = runCatching { java.time.LocalDateTime.parse(f.str("time_stamp"), fmt).atZone(zone).toInstant().toEpochMilli() }.getOrNull()
+                    ?: return@mapNotNull null
+                de.isolarwidget.logic.CloudTime.Frame(ms, f.num("p$CURVE_PV"), f.num("p$CURVE_LOAD"))
             }
         }
     }

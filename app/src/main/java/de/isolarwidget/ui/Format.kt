@@ -6,6 +6,9 @@ import java.util.Locale
 import kotlin.math.abs
 
 object Format {
+    /** „1.0.0 (69)“: Versionsname und Build-Nummer (= Versionscode in der Play Console). */
+    val appVersion: String get() = "${de.isolarwidget.BuildConfig.VERSION_NAME} (${de.isolarwidget.BuildConfig.VERSION_CODE})"
+
     fun power(w: Double?): String = when {
         w == null -> "–"
         abs(w) >= 1000 -> String.format(Locale.GERMANY, "%.2f kW", w / 1000)
@@ -19,6 +22,19 @@ object Format {
         w > 0 -> "+${power(w)} Bezug"
         w < 0 -> "−${power(-w)} Einsp."
         else -> "0 W"
+    }
+
+    /**
+     * Woher und von wann die gezeigten Werte sind: „Live 12:49“ (direkt vom Modul im Heimnetz), „Werte von 12:45“ (Messzeit
+     * aus iSolarCloud) oder „Stand 12:49“ (nur die Abrufzeit bekannt).
+     */
+    fun stand(s: de.isolarwidget.data.cache.PvSnapshot): String {
+        val v = s.values
+        return when {
+            v?.fromHome == true -> "Live ${time(v.measuredAtMs ?: s.lastUpdatedEpochMs)}"
+            v?.measuredAtMs != null -> "Werte von ${time(v.measuredAtMs)}"
+            else -> "Stand ${time(s.lastUpdatedEpochMs)}"
+        }
     }
 
     /** Zahl ohne Einheit, z. B. "5,43". */

@@ -50,7 +50,7 @@ object Surplus {
 
     /**
      * Überschuss gibt es nur, wenn wirklich eingespeist wird: Einspeisung in W.
-     * [gridW]: + Bezug / − Einspeisung. Ohne Netzwert keine Aussage (null), nie aus PV − Hauslast geraten.
+     * [gridW]: + Bezug / − Einspeisung. Ohne Netzwert keine Aussage (null), nie nur aus PV − Hauslast geraten (Akku fehlt dann).
      */
     fun surplusW(gridW: Double?): Double? = when {
         gridW == null -> null
@@ -80,28 +80,25 @@ object Surplus {
 }
 
 /**
- * Mittlere Leistung aus gemessenen Tageszählern zwischen zwei Abrufen. Ersatz, wenn die Anlage keine
- * Momentanleistung fürs Netz liefert. Nur gültig bei 4–40 min Abstand am selben Tag und wenn sich ein Zähler bewegt hat
- * (sonst lässt sich „0 W“ nicht von „Zähler noch nicht aktualisiert“ unterscheiden).
+ * Netzleistung aus der Energiebilanz, wenn iSolarCloud keinen Live-Netzwert liefert:
+ * Haus − PV + Akku-Ladung (Entladung negativ). Ergebnis: + Bezug / − Einspeisung.
+ * Am 22.12.2026 gegen die iSolarCloud-App geprüft (PV 807 W, Haus 1,4 kW, Akku 0 W, Netz 567 W).
  */
+object GridBalance {
+    /**
+     * [batteryW]: + laden / − entladen. Hat die Anlage einen Akku ([hasBattery]), muss seine Leistung bekannt sein,
+     * sonst sähe Laden/Entladen wie Einspeisung/Bezug aus → keine Aussage.
+     */
+    fun gridW(pvW: Double?, loadW: Double?, batteryW: Double?, hasBattery: Boolean): Double? {
+        if (pvW == null || loadW == null || (batteryW == null && hasBattery)) return null
+        return loadW - pvW + (batteryW ?: 0.0)
+    }
+}
+
+/** Akkuleistung aus den Tageszählern, falls das Gerät sie nicht live liefert; Netz-Mittel nur zum Vergleich in der Live-Prüfung. */
 data class CounterRate(val gridW: Double?, val batteryW: Double?) {
     companion object {
-        const val MIN_MS = 4 * 60_000L
         const val MAX_MS = 40 * 60_000L
-
-        /** kWh-Zuwachs → W; null bei Lücke, Rücksprung (neuer Tag) oder falschem Abstand. */
-        fun watts(prevKwh: Double?, curKwh: Double?, dtMs: Long): Double? {
-            if (prevKwh == null || curKwh == null || dtMs !in MIN_MS..MAX_MS || curKwh < prevKwh) return null
-            return (curKwh - prevKwh) * 1000.0 * 3_600_000.0 / dtMs
-        }
-
-        /** Differenz zweier Zähler (a − b) in W, wenn beide lesbar sind und sich mindestens einer bewegt hat. */
-        private fun net(aPrev: Double?, aCur: Double?, bPrev: Double?, bCur: Double?, dtMs: Long): Double? {
-            val a = watts(aPrev, aCur, dtMs) ?: return null
-            val b = watts(bPrev, bCur, dtMs) ?: return null
-            if (a == 0.0 && b == 0.0) return null
-            return a - b
-        }
 
         /** Mindestspanne der Minutendaten; ohne Zählerbewegung über [ZERO_SPAN_MS] gilt wirklich ≈ 0 W. */
         const val MIN_SPAN_MS = 9 * 60_000L
@@ -112,8 +109,7 @@ data class CounterRate(val gridW: Double?, val batteryW: Double?) {
 
         /**
          * Aus den Minutendaten der letzten ≈ 40 min (Zeitstempel der Cloud): mittlere Leistung zwischen dem ältesten und
-         * dem neuesten Zählerstand. Klappt schon beim ersten Abruf. Bewegt sich ein Zählerpaar über ≥ 15 min nicht,
-         * fließt dort wirklich (fast) nichts → 0 W.
+         * dem neuesten Zählerstand. Bewegt sich ein Zählerpaar über ≥ 15 min nicht, fließt dort wirklich (fast) nichts → 0 W.
          */
         fun fromFrames(frames: List<Frame>): CounterRate {
             fun pair(a: (Frame) -> Double?, b: (Frame) -> Double?): Double? {
@@ -128,21 +124,6 @@ data class CounterRate(val gridW: Double?, val batteryW: Double?) {
                 return (da - db) * 1000.0 * 3_600_000.0 / dt
             }
             return CounterRate(pair(Frame::buy, Frame::feed), pair(Frame::charge, Frame::discharge))
-        }
-
-        /** Haben sich die Tageszähler seit [prev] bewegt? */
-        fun moved(prev: PvValues?, cur: PvValues): Boolean = prev == null ||
-            prev.gridBuyTodayKwh != cur.gridBuyTodayKwh || prev.feedInTodayKwh != cur.feedInTodayKwh ||
-            prev.batteryChargeTodayKwh != cur.batteryChargeTodayKwh || prev.batteryDischargeTodayKwh != cur.batteryDischargeTodayKwh
-
-        /** [prevMs] = Zeitpunkt, an dem die Zählerstände in [prev] zuletzt neu waren. */
-        fun from(prev: PvValues?, prevMs: Long?, cur: PvValues, nowMs: Long): CounterRate {
-            if (prev == null || prevMs == null) return CounterRate(null, null)
-            val dt = nowMs - prevMs
-            return CounterRate(
-                gridW = net(prev.gridBuyTodayKwh, cur.gridBuyTodayKwh, prev.feedInTodayKwh, cur.feedInTodayKwh, dt),
-                batteryW = net(prev.batteryChargeTodayKwh, cur.batteryChargeTodayKwh, prev.batteryDischargeTodayKwh, cur.batteryDischargeTodayKwh, dt),
-            )
         }
     }
 }

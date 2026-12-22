@@ -9,13 +9,14 @@ PV Control zeigt die Werte deiner eigenen Photovoltaik-Anlage aus dem Sungrow-Po
 | Daten | Zweck | Wo gespeichert |
 |---|---|---|
 | Zugangsdaten deiner iSolarCloud-Developer-App (Appkey, Secret Key, Application-ID) | Verbindung zu iSolarCloud | nur auf deinem Gerät, verschlüsselt |
+| Optional: Adresse, Benutzer und Passwort deines Wechselrichter-Moduls im Heimnetz | Messwerte zu Hause direkt auslesen (nur lesend) | nur auf deinem Gerät, verschlüsselt |
 | Anmelde-Token (OAuth) von iSolarCloud | Abruf deiner Anlagendaten ohne erneute Anmeldung | nur auf deinem Gerät, verschlüsselt |
 | Anlagen-ID und Anlagenname | Auswahl deiner Anlage | nur auf deinem Gerät |
 | Messwerte (z. B. PV-Leistung, Verbrauch, Akkustand, Netzbezug, Tageswerte, Tagesverlauf) | Anzeige in App, Widgets und Android Auto | als Zwischenspeicher nur auf deinem Gerät |
 
 ## Weitergabe
 
-- Die App verbindet sich ausschließlich mit den Servern von iSolarCloud (Sungrow) in der von dir gewählten Region, verschlüsselt über HTTPS. Dort gilt die Datenschutzerklärung von Sungrow.
+- Die App verbindet sich ausschließlich mit den Servern von iSolarCloud (Sungrow) in der von dir gewählten Region, verschlüsselt über HTTPS. Dort gilt die Datenschutzerklärung von Sungrow. Schaltest du „Zu Hause direkt auslesen“ ein, verbindet sie sich zusätzlich verschlüsselt mit dem Modul an deinem Wechselrichter, ausschließlich in deinem eigenen Heimnetz.
 - Es gibt **keine eigenen Server**, **keine Werbung**, **keine Analyse- oder Tracking-Dienste** und keine Weitergabe an Dritte.
 - Der Entwickler erhält keine deiner Daten.
 

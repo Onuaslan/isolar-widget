@@ -9,6 +9,10 @@ import de.isolarwidget.data.PvRepository
 import de.isolarwidget.data.api.Region
 import de.isolarwidget.data.auth.AppCredentials
 import de.isolarwidget.data.cache.PvSnapshot
+import de.isolarwidget.data.home.HomeAccess
+import de.isolarwidget.data.home.HomeException
+import de.isolarwidget.logic.HomeReading
+import de.isolarwidget.worker.SyncRunner
 import de.isolarwidget.live.LiveService
 import de.isolarwidget.live.Notifier
 import de.isolarwidget.logic.DayEnergy
@@ -41,9 +45,15 @@ data class UiState(
     val busy: Boolean = false,
     val message: String? = null,
     val diagnostics: String? = null,
-    /** Text der Live-Prüfung (Widget-Stand gegen frische Cloud-Werte), null = noch nicht ausgeführt. */
-    val liveCheck: String? = null,
+    /** Live-Prüfung (Widget-Stand gegen frische Cloud-Werte), null = noch nicht ausgeführt. */
+    val liveCheck: LiveCheckResult? = null,
+    /** Live-Prüfung noch nie geöffnet: Einstieg mit „NEU“ hervorheben. */
+    val liveCheckNew: Boolean = false,
     val liveCheckBusy: Boolean = false,
+    /** Heimnetz-Modus: Eingaben (Passwort nur im Speicher und verschlüsselt auf dem Handy) und letzter Verbindungstest. */
+    val home: HomeAccess = HomeAccess(),
+    val homeTest: HomeTestResult? = null,
+    val homeTestBusy: Boolean = false,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -119,7 +129,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun initialState(): UiState {
         val c = repo.store.credentials
         return UiState(c.region, c.appKey, c.secretKey, c.appId, repo.isLoggedIn, emptyList(),
-            repo.store.plantName, repo.store.invertGridSign)
+            repo.store.plantName, repo.store.invertGridSign,
+            home = repo.store.home,
+            liveCheckNew = !getApplication<Application>().getSharedPreferences("ui_hints", android.content.Context.MODE_PRIVATE).getBoolean("live_check_seen", false))
+    }
+
+    /** Andere Zugangsdaten → der alte Verbindungstest gilt nicht mehr. */
+    fun editHome(a: HomeAccess) = _ui.update { it.copy(home = a.copy(pin = null, enabled = false)) }
+
+    /** Fragt das Modul einmal ab und zeigt das Ergebnis; Widget und Cache bleiben unverändert. */
+    fun testHome() = viewModelScope.launch {
+        if (_ui.value.homeTestBusy) return@launch
+        val a = _ui.value.home
+        val host = HomeReading.privateHost(a.host)
+        if (host == null) {
+            _ui.update { it.copy(homeTest = HomeTestResult(null, "", "Das ist keine Adresse aus dem Heimnetz. Sie sieht so aus: 192.168.178.85")) }
+            return@launch
+        }
+        _ui.update { it.copy(homeTestBusy = true, homeTest = null) }
+        val access = a.copy(host = host, user = a.user.trim())
+        val result = try {
+            val r = SyncRunner.exclusive { repo.home.test(access) }
+            HomeTestResult(r.reading, r.device, null)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            HomeTestResult(null, "", if (e is HomeException) e.message else "Unerwarteter Fehler: ${e.javaClass.simpleName}")
+        }
+        // Nach einem Fehler bleiben die Eingaben stehen, gespeicherte gültige Daten werden nicht überschrieben
+        _ui.update { it.copy(homeTestBusy = false, homeTest = result, home = if (result.error == null) repo.store.home else it.home) }
+    }
+
+    fun setHomeEnabled(on: Boolean) {
+        val saved = repo.store.home
+        if (on && saved.pin == null) return
+        repo.store.home = saved.copy(enabled = on)
+        _ui.update { it.copy(home = repo.store.home) }
+        syncNow()
     }
 
     fun edit(transform: (UiState) -> UiState) = _ui.update(transform)
@@ -192,8 +238,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(busy = false, diagnostics = text) }
     }
 
+    private val hints = app.getSharedPreferences("ui_hints", android.content.Context.MODE_PRIVATE)
+
+    /** Live-Prüfung öffnen: frisch abrufen, „NEU“ ab jetzt ausblenden. */
+    fun openLiveCheck() {
+        hints.edit().putBoolean("live_check_seen", true).apply()
+        _ui.update { it.copy(liveCheckNew = false, liveCheck = null) }
+        runLiveCheck()
+    }
+
     /** Live-Prüfung: zeigt, was das Widget gerade anzeigt, und daneben alles frisch von iSolarCloud. Ändert nichts. */
     fun runLiveCheck() = viewModelScope.launch {
+        if (_ui.value.liveCheckBusy) return@launch
         _ui.update { it.copy(liveCheckBusy = true) }
         val now = System.currentTimeMillis()
         val snap = repo.cache.current()
@@ -204,18 +260,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         fun at(ms: Long?) = ms?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(tf) } ?: "–"
         fun w(x: Double?) = x?.let { "${Math.round(it)} W" } ?: "–"
         val widget = buildString {
-            append("Live-Prüfung ${at(now)}\n\n")
+            append("Live-Prüfung ${at(now)}\nPV Control Version ${Format.appVersion}\n\n")
             append("== Widget zeigt (Stand ${at(snap.lastUpdatedEpochMs)}) ==\n")
             append("Ampel: ${Format.ampel(amp)}\n")
             append("Netz: ${w(v?.gridPowerW)} (+ Bezug / − Einspeisung)\n")
-            append("Netzwert-Quelle: ${if (v?.gridFromCounters == true) "Tageszähler-Mittel (kein Live-Wert)" else if (v?.gridPowerW != null) "Live-Wert" else "keine"}")
+            append("Netzwert-Quelle: ${if (v?.gridCalculated == true) "berechnet, ${v.gridBasis}" else if (v?.fromHome == true) "Heimnetz, direkt vom Modul" else if (v?.gridPowerW != null) "Live-Wert" else "keine"}")
             append(" · letzter Abruf: ${repo.lastSource}\n")
-            append("Akku: ${w(v?.batteryPowerW)}${if (v?.batteryMeasured == false) " (nicht gemessen)" else ""}\n")
+            append("Akku: ${de.isolarwidget.logic.LiveCompare.batteryText(v?.batteryPowerW)}\n")
             append("PV: ${w(v?.pvPowerW)}   Haus: ${w(v?.loadPowerW)}   Akku-Stand: ${v?.batterySocPct?.let { "${Math.round(it)} %" } ?: "–"}\n")
-            append("Heute: Bezug ${Format.number(v?.gridBuyTodayKwh)} kWh, Einspeisung ${Format.number(v?.feedInTodayKwh)} kWh\n\n")
+            append("Heute: Bezug ${Format.number(v?.gridBuyTodayKwh)} kWh, Einspeisung ${Format.number(v?.feedInTodayKwh)} kWh\n")
+            v?.gridBasis?.let { append("Rechnung: $it\n") }
+            append("Messzeit: ${v?.measuredAtMs?.let { at(it) } ?: "unbekannt"}\n")
+            if (repo.store.home.enabled) repo.home.lastError?.let { append("Heimnetz zuletzt: $it\n") }
+            append("\n")
+            append("== Letzte Abrufe (neueste zuerst) ==\n")
+            append(repo.pollLog.entries().joinToString("\n").ifEmpty { "noch keine" }).append("\n\n")
         }
         val fresh = repo.liveCheck()
-        _ui.update { it.copy(liveCheckBusy = false, liveCheck = widget + fresh) }
+        val error = fresh.exceptionOrNull()?.message
+        val result = LiveCheckResult(snap, fresh.getOrNull()?.first, error, widget + (fresh.getOrNull()?.second ?: "Fehler: $error"))
+        _ui.update { it.copy(liveCheckBusy = false, liveCheck = result) }
     }
 
     fun syncNow() = viewModelScope.launch {

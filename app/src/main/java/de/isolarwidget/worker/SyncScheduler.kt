@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit
 object SyncScheduler {
     private const val PERIODIC = "pv_sync_periodic"
     private const val ONE_TIME = "pv_sync_now"
+    private const val BACKFILL = "pv_backfill"
 
     /**
      * iSolarCloud aktualisiert Echtzeitdaten etwa alle 5 Min. 15 Min. (Android-Minimum), damit die
@@ -38,8 +39,16 @@ object SyncScheduler {
         )
     }
 
+    /** Fehlende Tage der Historie im Hintergrund nachladen, ohne Abrufe zu blockieren. */
+    fun backfill(context: Context) {
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            BACKFILL, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<BackfillWorker>().build(),
+        )
+    }
+
     fun cancelAll(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(PERIODIC)
         WorkManager.getInstance(context).cancelUniqueWork(ONE_TIME)
+        WorkManager.getInstance(context).cancelUniqueWork(BACKFILL)
     }
 }

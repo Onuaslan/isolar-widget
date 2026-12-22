@@ -429,7 +429,7 @@ private fun Header(s: PvSnapshot, compact: Boolean, extras: Boolean = false, tit
     }
 }
 
-/** „Stand 14:05“ grau, ab der Alt-Grenze gelb mit „· alt“, ab der Offline-Grenze orange mit Warnzeichen. */
+/** „Live 14:05“ türkis (Heimnetz) bzw. „Werte von 14:00“ / „Stand 14:05“ grau, ab der Alt-Grenze gelb mit „· alt“, ab der Offline-Grenze orange mit Warnzeichen. */
 @Composable
 private fun standLine(s: PvSnapshot): Pair<String, ColorProvider> {
     val st = LocalStyle.current
@@ -438,7 +438,7 @@ private fun standLine(s: PvSnapshot): Pair<String, ColorProvider> {
     if (s.lastUpdatedEpochMs == null) return "⚠ keine Daten" to st.offline
     val t = Format.time(s.lastUpdatedEpochMs)
     return when (FreshnessCalc.of(s.lastUpdatedEpochMs, System.currentTimeMillis(), cfg.staleMin, cfg.offlineMin)) {
-        Freshness.AKTUELL -> "Stand $t" to st.label
+        Freshness.AKTUELL -> Format.stand(s) to if (s.values?.fromHome == true) st.live else st.label
         Freshness.ALT -> "Stand $t · alt" to st.stale
         Freshness.OFFLINE -> "⚠ Stand $t · offline" to st.offline
     }

@@ -47,7 +47,7 @@ import java.util.Locale
 private val DATE = DateTimeFormatter.ofPattern("dd.MM.yyyy")
 
 @Composable
-private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit, divider: Boolean = true, sub: String? = null) {
+internal fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit, divider: Boolean = true, sub: String? = null) {
     if (divider) HorizontalDivider(color = Pv.CardBorder)
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {

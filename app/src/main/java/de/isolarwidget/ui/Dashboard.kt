@@ -64,7 +64,7 @@ fun AppHeader(snap: PvSnapshot, plantName: String?, staleMin: Int = 45, offlineM
                 snap.syncing -> "aktualisiere…" to Pv.Sub
                 fresh == de.isolarwidget.logic.Freshness.OFFLINE -> "⚠ Stand $t · offline" to Pv.Salmon
                 fresh == de.isolarwidget.logic.Freshness.ALT -> "Stand $t · alt" to Pv.Yellow
-                else -> "Stand $t" to Pv.Sub
+                else -> Format.stand(snap) to if (snap.values?.fromHome == true) Pv.Turquoise else Pv.Sub
             }
             Text(
                 listOfNotNull(plantName ?: "Mein Zuhause", stand).joinToString(" · "),

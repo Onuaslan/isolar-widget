@@ -15,6 +15,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import de.isolarwidget.data.PvRepository
 import de.isolarwidget.data.cache.PvSnapshot
+import de.isolarwidget.data.cache.SyncStatus
 import de.isolarwidget.settings.AppSettings
 import de.isolarwidget.worker.SyncRunner
 import de.isolarwidget.worker.SyncScheduler
@@ -41,7 +42,7 @@ class LiveService : Service() {
             scope.launch {
                 val s = PvRepository.get(context).cache.current()
                 val age = System.currentTimeMillis() - (s.lastAttemptEpochMs ?: 0L)
-                if (age > 4 * 60_000L) syncNow()
+                if (age > if (s.values?.fromHome == true) 50_000L else 4 * 60_000L) syncNow()
             }
         }
     }
@@ -108,16 +109,20 @@ class LiveService : Service() {
 
         /**
          * Takt: 5 min, solange die Anlage erzeugt; sonst 15 min; nachts (22–5 Uhr) 30 min.
-         * Sungrow erneuert die Werte selbst nur etwa alle 5 Minuten, öfter bringt nichts.
+         * Sungrow erneuert die Cloud-Werte nur etwa alle 5 Minuten, öfter bringt nichts. Kommen die Werte zu Hause direkt vom
+         * Modul, ist es bei eingeschaltetem Bildschirm ([screenOn]) 1 min; bei ausgeschaltetem bleibt der Takt, das schont den Akku.
          */
-        fun intervalMs(s: PvSnapshot, now: LocalTime = LocalTime.now()): Long {
+        fun intervalMs(s: PvSnapshot, now: LocalTime = LocalTime.now(), screenOn: Boolean = false): Long {
             val min = when {
+                screenOn && s.values?.fromHome == true && s.status == SyncStatus.OK -> 1
                 now.hour >= 22 || now.hour < 5 -> 30
                 (s.values?.pvPowerW ?: 0.0) > 20.0 -> 5
                 else -> 15
             }
             return min * 60_000L
         }
+
+        fun screenOn(context: Context): Boolean = context.getSystemService(PowerManager::class.java)?.isInteractive == true
 
         /** Startet den Live-Modus, falls er eingeschaltet und die App eingerichtet ist. Wirft nie. */
         fun ensure(context: Context) {

@@ -107,7 +107,7 @@ class PvCarScreen(context: CarContext) : Screen(context) {
         @Suppress("DEPRECATION")
         return GridTemplate.Builder()
             .setSingleList(items)
-            .setTitle("PV Control · Stand ${Format.time(s.lastUpdatedEpochMs)}")
+            .setTitle("PV Control · ${Format.stand(s)}")
             .setHeaderAction(Action.APP_ICON)
             .setActionStrip(ActionStrip.Builder().addAction(refresh).build())
             .build()

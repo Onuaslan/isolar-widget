@@ -23,6 +23,9 @@ import java.time.LocalDateTime
 object SyncRunner {
     private val mutex = Mutex()
 
+    /** Nie gleichzeitig mit einem Abruf: Das Modul im Heimnetz erlaubt oft nur eine Verbindung. */
+    suspend fun <T> exclusive(block: suspend () -> T): T = mutex.withLock { block() }
+
     suspend fun run(context: Context) = mutex.withLock {
         val app = context.applicationContext
         val repo = PvRepository.get(app)
@@ -30,7 +33,10 @@ object SyncRunner {
         var ok = false
         try {
             // Werte auch an WP Control (Wärmepumpe) geben: PV-Überschuss → Warmwasser
-            ok = repo.sync().onSuccess { if (settings.current().heatPumpLink) HeatPumpLink.send(app, it) }.isSuccess
+            ok = repo.sync().onSuccess {
+                // Im Minutentakt des Heimnetz-Modus nur bei jeder Cloud-Runde (etwa alle 5 min) senden, dann aber mit Live-Werten
+                if (repo.lastSyncUsedCloud && settings.current().heatPumpLink) HeatPumpLink.send(app, it)
+            }.isSuccess
         } finally {
             repo.cache.setSyncing(false)
             Widgets.updateAll(app)
@@ -38,7 +44,7 @@ object SyncRunner {
             val snap = repo.cache.current()
             val cfg = settings.current()
             Notifier.showLive(app, snap, cfg)
-            if (cfg.liveMode && repo.isConfigured) LiveService.scheduleNext(app, LiveService.intervalMs(snap))
+            if (cfg.liveMode && repo.isConfigured) LiveService.scheduleNext(app, LiveService.intervalMs(snap, screenOn = LiveService.screenOn(app)))
         }
         if (ok) {
             val snap = repo.cache.current()
@@ -53,7 +59,8 @@ object SyncRunner {
             )
             settings.saveNotifyState(state)
             Notifier.apply(app, actions)
-            repo.backfillHistory()
+            // Eigener Auftrag: Das Nachladen dauert, und ein Tipp auf „Aktualisieren“ ginge so lange ins Leere
+            if (repo.lastSyncUsedCloud) SyncScheduler.backfill(app)
         }
         // Sonnen-Prognose höchstens alle 3 h; Fehler (offline) ändern nichts am Rest
         val fc = settings.current().forecast

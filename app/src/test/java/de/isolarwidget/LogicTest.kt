@@ -78,20 +78,27 @@ class LogicTest {
         assertEquals(Ampel.GELB to "Ausgeglichen", text(vals(2600.0, 800.0, grid = 0.0, batt = 1800.0, measured = false)))
     }
 
-    private fun counters(buy: Double?, feed: Double?, ch: Double? = 1.0, dis: Double? = 1.0) =
-        de.isolarwidget.data.cache.PvValues(pvPowerW = 1200.0, batterySocPct = 50.0, gridPowerW = null, dailyYieldKwh = 1.0,
-            gridBuyTodayKwh = buy, feedInTodayKwh = feed, batteryChargeTodayKwh = ch, batteryDischargeTodayKwh = dis)
+    /** Onurs Vergleichswerte vom 22.12.2026 (iSolarCloud-App); das 40-Minuten-Mittel zeigte „Ausgeglichen“ bzw. 58 W. */
+    @Test fun gridFromBalance() {
+        val b = de.isolarwidget.logic.GridBalance
+        val g = b.gridW(807.0, 1374.0, 0.0, hasBattery = true)
+        assertEquals(567.0, g!!, 0.01)
+        assertEquals(Ampel.ROT to "Netzbezug 567 W", text(vals(807.0, 1374.0, grid = g, batt = 0.0)))
+        assertEquals(0.0, b.gridW(751.0, 751.0, 0.0, true)!!, 0.01)
+        assertEquals(Ampel.GELB to "Ausgeglichen", text(vals(751.0, 751.0, grid = 0.0, batt = 0.0)))
+        // Akku versorgt das Haus / lädt aus PV: kein Bezug und keine Einspeisung vortäuschen
+        assertEquals(0.0, b.gridW(0.0, 500.0, -500.0, true)!!, 0.01)
+        assertEquals(0.0, b.gridW(2592.0, 1429.0, 1163.0, true)!!, 0.01)
+        val feed = b.gridW(3000.0, 1200.0, 0.0, true)
+        assertEquals(Ampel.GRUEN to "Einspeisung 1,8 kW", text(vals(3000.0, 1200.0, grid = feed, batt = 0.0)))
+    }
 
-    /** Onurs Fall: 2,6 kW Bezug, Anlage liefert keine Netzleistung → aus Tageszählern 0,65 kWh in 15 min = 2,6 kW. */
-    @Test fun counterRateFromDailyCounters() {
-        val t0 = now - 15 * 60_000L
-        val r = de.isolarwidget.logic.CounterRate.from(counters(5.00, 0.20), t0, counters(5.65, 0.20), now)
-        assertEquals(2600.0, r.gridW!!, 0.5)
-        assertEquals(Ampel.ROT to "Netzbezug 2,6 kW", text(vals(1200.0, 3800.0, grid = r.gridW, batt = 0.0)))
-        // Einspeisung
-        assertEquals(-1200.0, de.isolarwidget.logic.CounterRate.from(counters(5.0, 0.2), t0, counters(5.0, 0.5), now).gridW!!, 0.5)
-        // Akku entlädt 900 W
-        assertEquals(-900.0, de.isolarwidget.logic.CounterRate.from(counters(5.0, 0.2, 1.0, 1.0), t0, counters(5.0, 0.2, 1.0, 1.225), now).batteryW!!, 0.5)
+    @Test fun gridBalanceNeedsAllValues() {
+        val b = de.isolarwidget.logic.GridBalance
+        assertNull(b.gridW(null, 500.0, 0.0, true))
+        assertNull(b.gridW(500.0, null, 0.0, true))
+        assertNull(b.gridW(500.0, 900.0, null, hasBattery = true))
+        assertEquals(400.0, b.gridW(500.0, 900.0, null, hasBattery = false)!!, 0.01)
     }
 
     @Test fun counterRateFromMinuteFrames() {
@@ -107,15 +114,62 @@ class LogicTest {
         assertNull(cr.fromFrames(listOf(f(20, 9.0, 0.2), f(0, 0.1, 0.0))).gridW)
     }
 
-    @Test fun counterRateRejectsUnclearCases() {
-        val cr = de.isolarwidget.logic.CounterRate
-        // nichts bewegt: 0 W lässt sich nicht von „noch nicht aktualisiert“ unterscheiden
-        assertNull(cr.from(counters(5.0, 0.2), now - 15 * 60_000L, counters(5.0, 0.2), now).gridW)
-        // neuer Tag (Zähler springt zurück), zu kurzer oder zu langer Abstand
-        assertNull(cr.from(counters(9.0, 0.2), now - 15 * 60_000L, counters(0.1, 0.0), now).gridW)
-        assertNull(cr.from(counters(5.0, 0.2), now - 60_000L, counters(5.1, 0.2), now).gridW)
-        assertNull(cr.from(counters(5.0, 0.2), now - 60 * 60_000L, counters(6.0, 0.2), now).gridW)
-        assertNull(cr.from(counters(null, 0.2), now - 15 * 60_000L, counters(5.0, 0.2), now).gridW)
+    private fun fresh(pv: Double?, load: Double?, grid: Double? = null, batt: Double? = 0.0) =
+        de.isolarwidget.logic.LiveFresh(now, pv, load, 50.0, grid, batt)
+
+    private fun gridRow(v: de.isolarwidget.data.cache.PvValues, f: de.isolarwidget.logic.LiveFresh) =
+        de.isolarwidget.logic.LiveCompare.rows(v, f).last()
+
+    /** Onurs Fall (22.12.2026): Widget 58 W Bezug, iSolarCloud 751 W PV = 751 W Haus, 0 W Netz. */
+    @Test fun liveCheckMarksWrongGridValue() {
+        val v = vals(751.0, 751.0, grid = 58.0)
+        val rows = de.isolarwidget.logic.LiveCompare.rows(v, fresh(751.0, 751.0))
+        assertEquals(listOf("GLEICH", "GLEICH", "GLEICH", "UNKLAR", "ANDERS"), rows.map { it.status.name })
+        assertEquals("58 W Bezug" to "0 W", rows.last().widget to rows.last().cloud)
+        assertTrue(rows.last().note!!.contains("Haus 751 W − PV 751 W + Akku 0 W = 0 W"))
+        assertEquals("ANDERS", gridRow(v, fresh(751.0, 751.0, grid = 0.0)).status.name)
+        assertEquals("GLEICH", gridRow(vals(807.0, 1374.0, grid = 567.0), fresh(807.0, 1374.0)).status.name)
+    }
+
+    @Test fun liveCheckRespectsBattery() {
+        // nachts versorgt der Akku das Haus: 0 W Netz ist richtig
+        assertEquals("GLEICH", gridRow(vals(0.0, 500.0, grid = 0.0), fresh(0.0, 500.0, batt = -500.0)).status.name)
+        // Akku unbekannt: keine Berechnung, keine Aussage
+        val unknown = gridRow(vals(0.0, 500.0, grid = 0.0), fresh(0.0, 500.0, batt = null))
+        assertEquals("UNKLAR" to "kein Live-Wert", unknown.status.name to unknown.cloud)
+        assertEquals("UNKLAR", gridRow(vals(0.0, 500.0), fresh(0.0, 500.0)).status.name)
+    }
+
+    /** Onurs Fall (22.12.2026, 13:39): PV 675 W, Haus 282 W, Akku lädt 389 W. Kein Netzbezug, Akku lädt = grün. */
+    @Test fun chargingBatteryIsNotGridDraw() {
+        val grid = de.isolarwidget.logic.GridBalance.gridW(675.0, 282.0, 389.0, true)!!
+        assertEquals(-4.0, grid, 0.01)
+        val v = vals(675.0, 282.0, grid = grid, batt = 389.0)
+        val a = Surplus.ampel(v, 1500, now, now)
+        assertEquals(de.isolarwidget.logic.Ampel.GRUEN to de.isolarwidget.logic.PowerFlow.IN_BATTERIE, a.ampel to a.flow)
+        // Ohne Live-Wert vom Akku lieber keine Zahl als eine falsche
+        assertNull(de.isolarwidget.logic.GridBalance.gridW(675.0, 282.0, null, true))
+        val row = de.isolarwidget.logic.LiveCompare.rows(v, fresh(675.0, 282.0, batt = 389.0)).single { it.label == "Akku W" }
+        assertEquals("lädt 389 W" to "GLEICH", row.widget to row.status.name)
+        assertEquals("gibt 800 W", de.isolarwidget.logic.LiveCompare.batteryText(-800.0))
+    }
+
+    @Test fun pollLogLineShowsAllInputs() {
+        assertEquals("PV 675 W · Haus 282 W · Akku lädt 389 W → Netz 4 W Einsp. (berechnet)\n  roh",
+            de.isolarwidget.data.PollLog.line(675.0, 282.0, 389.0, -4.0, false, "roh"))
+        assertEquals("PV 675 W · Haus 282 W · Akku – → Netz fehlt\n  roh",
+            de.isolarwidget.data.PollLog.line(675.0, 282.0, null, null, false, "roh"))
+    }
+
+    @Test fun liveCheckExplainsCalculation() {
+        val lc = de.isolarwidget.logic.LiveCompare
+        val basis = lc.balanceText(807.0, 1374.0, 0.0, 567.0)
+        assertEquals("Haus 1,37 kW − PV 807 W + Akku 0 W = 567 W Bezug", basis)
+        assertEquals("Haus 900 W − PV 100 W − Akku gibt 800 W = 0 W", lc.balanceText(100.0, 900.0, -800.0, 0.0))
+        val r = lc.reason(vals(807.0, 1374.0, grid = 567.0).copy(gridCalculated = true, gridBasis = basis), now)
+        assertEquals("Woher kommen die 567 W?", r.title)
+        assertEquals(basis, r.detail)
+        assertTrue(r.text.startsWith("Berechnet"))
     }
 
     @Test fun quotas() {

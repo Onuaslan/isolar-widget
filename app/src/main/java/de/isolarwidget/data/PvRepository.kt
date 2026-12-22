@@ -1,6 +1,13 @@
 package de.isolarwidget.data
 
+import de.isolarwidget.data.home.HomeSource
+import de.isolarwidget.logic.CloudTime
 import de.isolarwidget.logic.CounterRate
+import de.isolarwidget.logic.GridBalance
+import de.isolarwidget.logic.HomeReading
+import de.isolarwidget.logic.LiveCompare
+import de.isolarwidget.logic.LiveFresh
+import de.isolarwidget.logic.RawPoint
 
 import android.content.Context
 import android.net.Uri
@@ -37,6 +44,8 @@ class PvRepository private constructor(context: Context) {
     val store = CredentialStore(context)
     val cache = PvCache(context)
     val history = HistoryStore.get(context)
+    /** Die letzten Abrufe mit allen Rechenwerten, für die Live-Prüfung. */
+    val pollLog = PollLog(context)
     private val tokens = TokenManager(store)
 
     val isLoggedIn get() = store.tokens != null
@@ -64,6 +73,7 @@ class PvRepository private constructor(context: Context) {
 
     fun logout() {
         history.clear()
+        pollLog.clear()
         store.tokens = null
         store.plantId = null
         store.plantName = null
@@ -95,12 +105,66 @@ class PvRepository private constructor(context: Context) {
     @Volatile var lastSource: String = "noch kein Abruf"
         private set
 
-    /** Holt Werte und schreibt den Cache. Wirft nie; Fehler landen als STALE/ERROR im Cache. */
+    /** Heimnetz-Modus: Messwerte direkt vom Modul am Wechselrichter. */
+    val home = HomeSource(context, store)
+
+    @Volatile private var lastCloudAttemptMs = 0L
+
+    /** true, wenn der letzte [sync] auch iSolarCloud gefragt hat (false = nur das Modul im Heimnetz). */
+    @Volatile var lastSyncUsedCloud = true
+        private set
+
+    /**
+     * Holt Werte und schreibt den Cache. Wirft nie; Fehler landen als STALE/ERROR im Cache.
+     * Zu Hause kommen die Leistungen direkt vom Modul; iSolarCloud wird dann nur etwa alle 5 min für Tageswerte und Kurve gefragt.
+     */
     suspend fun sync(): Result<PvValues> {
+        val cloudDue = System.currentTimeMillis() - lastCloudAttemptMs >= CLOUD_EVERY_MS
+        val early = if (cloudDue) null else home.readOrNull()
+        if (early != null) {
+            lastSyncUsedCloud = false
+            return Result.success(saveHome(early, cache.current().values, null))
+        }
+        lastSyncUsedCloud = true
+        lastCloudAttemptMs = System.currentTimeMillis()
+        val cloud = cloudValues()
         val plantId = store.plantId
-        val result = if (plantId == null) {
-            Result.failure(IllegalStateException("Keine Anlage ausgewählt"))
-        } else runCatching {
+        val curve = if (cloud.isSuccess && plantId != null) loadCurve(plantId, cache.current().curve) else null
+        // Erst nach der Cloud messen, damit die Live-Werte beim Zeichnen möglichst frisch sind
+        val live = if (cloudDue && plantId != null) home.readOrNull() else null
+        if (live != null) return Result.success(saveHome(live, cloud.getOrNull() ?: cache.current().values, curve))
+        cloud.onSuccess { cache.saveSuccess(it, curve) }
+            .onFailure { cache.saveFailure(describe(it)) }
+        return cloud
+    }
+
+    private suspend fun saveHome(r: HomeReading, base: PvValues?, curve: DayCurve?): PvValues {
+        val v = r.mergeInto(base)
+        cache.saveSuccess(v, curve, r.atMs)
+        lastSource = "Heimnetz, direkt vom Modul am Wechselrichter"
+        pollLog.add(r.atMs, PollLog.line(v.pvPowerW, v.loadPowerW, v.batteryPowerW, v.gridPowerW, true, "Heimnetz"))
+        return v
+    }
+
+    /** Von wann die Cloud-Werte sind: Vergleich mit der 5-Minuten-Reihe. Fehler sind egal, dann bleibt es bei der Abrufzeit. */
+    private suspend fun measuredAt(api: IsolarApi, bearer: String, plantId: String, v: PvValues): Long? = runCatching {
+        val now = java.time.LocalDateTime.now()
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
+        val data = api.minuteData(store.credentials.secretKey, bearer, body {
+            putJsonArray("ps_id_list") { add(JsonPrimitive(plantId)) }
+            put("points", "p${RealtimeParser.CURVE_PV},p${RealtimeParser.CURVE_LOAD}")
+            put("start_time_stamp", maxOf(now.minusMinutes(30), now.toLocalDate().atStartOfDay()).format(fmt))
+            put("end_time_stamp", now.format(fmt))
+            put("minute_interval", "5")
+            put("is_get_point_dict", "0")
+        }).unwrap().resultData()
+        CloudTime.measuredAt(v.pvPowerW, v.loadPowerW, RealtimeParser.parsePowerFrames(data), System.currentTimeMillis())
+    }.onFailure { if (it is AuthException || it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
+
+    private suspend fun cloudValues(): Result<PvValues> {
+        val plantId = store.plantId
+        if (plantId == null) return Result.failure(IllegalStateException("Keine Anlage ausgewählt"))
+        return runCatching {
             authed { api, bearer ->
                 val data = api.realtimeData(store.credentials.secretKey, bearer, body {
                     putJsonArray("ps_id_list") { add(JsonPrimitive(plantId)) }
@@ -110,56 +174,29 @@ class PvRepository private constructor(context: Context) {
                     put("is_get_point_dict", "0")
                 }).unwrap().resultData()
                 val values = RealtimeParser.parse(data, plantId, false)
-                val (devGrid, devBatt) = deviceData(api, bearer, plantId)
-                // Ersatz, wenn die Anlage keine Momentanleistung liefert: gemessene Tageszähler (Bezug/Einspeisung,
-                // Akku laden/entladen) seit dem letzten Abruf → mittlere Leistung. Keine Schätzung aus PV − Haus.
-                val prev = cache.current().values
-                val nowMs = System.currentTimeMillis()
-                val moved = CounterRate.moved(prev, values)
-                // Basis = letzter Zeitpunkt, an dem die Zähler neu waren (Cloud zählt oft nur alle 5 min weiter)
-                val countersAt = if (moved) nowMs else prev?.countersAtMs ?: nowMs
-                val rate = if (moved) CounterRate.from(prev, prev?.countersAtMs, values, nowMs) else CounterRate(null, null)
+                val (devGrid, devBatt, devRaw) = deviceData(api, bearer, plantId)
                 val measured = (values.gridPowerW ?: devGrid)?.let { if (store.invertGridSign) -it else it }
-                // Zähler noch nicht weitergezählt: letzten Zählerwert bis 20 min weiterverwenden
-                val carried = prev?.gridPowerW?.takeIf { prev.gridFromCounters && prev.countersAtMs?.let { nowMs - it <= 20 * 60_000L } == true }
-                // Sofort ab dem ersten Abruf: Zählerstände der letzten 40 min aus den Minutendaten der Cloud
-                val frames = if (measured == null || devBatt == null) counterFrames(api, bearer, plantId) else CounterRate(null, null)
-                val grid = measured ?: frames.gridW ?: rate.gridW ?: carried
-                val fromCounters = measured == null && grid != null
-                val batt = devBatt ?: frames.batteryW ?: rate.batteryW ?: prev?.batteryPowerW?.takeIf { carried != null && prev.batteryMeasured }
+                val hasBattery = values.batterySocPct != null
+                // Nur der Live-Wert zählt: Ein Mittel aus den Tageszählern passt zeitlich nicht zu PV und Haus
+                // und macht den berechneten Netzwert falsch. Fehlt er, heißt es „Netzwert fehlt“.
+                val batt = devBatt
+                // Kein Live-Netzwert: Haus − PV + Akku aus denselben Live-Werten
+                val calculated = if (measured == null) GridBalance.gridW(values.pvPowerW, values.loadPowerW, batt, hasBattery) else null
                 lastSource = when {
                     values.gridPowerW != null -> "Anlage (83549/83328)"
                     devGrid != null -> "Gerät typ ${store.deviceType} (13149/13121)"
-                    frames.gridW != null -> "Tageszähler 83102/83072 aus Minutendaten (Mittel der letzten Minuten)"
-                    fromCounters -> "Tageszähler 83102/83072 (Mittel seit letztem Abruf)"
+                    calculated != null -> "berechnet: Haus − PV + Akku"
                     else -> "keine Quelle lieferte Werte"
                 }
-                values.copy(gridPowerW = grid, batteryPowerW = batt, batteryMeasured = batt != null,
-                    countersAtMs = countersAt, gridFromCounters = fromCounters)
+                pollLog.add(System.currentTimeMillis(), PollLog.line(values.pvPowerW, values.loadPowerW, batt, measured ?: calculated, measured != null,
+                    "$devRaw · Anlage${RealtimeParser.timeText(RealtimeParser.deviceMap(data)).ifEmpty { " ohne Zeitangabe" }}"))
+                values.copy(gridPowerW = measured ?: calculated, batteryPowerW = batt, batteryMeasured = batt != null,
+                    gridCalculated = calculated != null,
+                    gridBasis = calculated?.let { LiveCompare.balanceText(values.pvPowerW!!, values.loadPowerW!!, batt, it) },
+                    measuredAtMs = measuredAt(api, bearer, plantId, values))
             }
         }
-        val curve = if (result.isSuccess && plantId != null) loadCurve(plantId, cache.current().curve) else null
-        result.onSuccess { cache.saveSuccess(it, curve) }
-            .onFailure { cache.saveFailure(describe(it)) }
-        return result
     }
-
-    /** Minutendaten (5 min) der Tageszähler der letzten 40 min → mittlere Netz-/Akkuleistung. Fehler: keine Werte. */
-    private suspend fun counterFrames(api: IsolarApi, bearer: String, plantId: String): CounterRate = runCatching {
-        val now = java.time.LocalDateTime.now()
-        val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
-        // nicht über Mitternacht zurück, dort springen die Tageszähler auf 0
-        val start = maxOf(now.minusMinutes(40), now.toLocalDate().atStartOfDay())
-        val data = api.minuteData(store.credentials.secretKey, bearer, body {
-            putJsonArray("ps_id_list") { add(JsonPrimitive(plantId)) }
-            put("points", RealtimeParser.COUNTER_POINTS.joinToString(",") { "p$it" })
-            put("start_time_stamp", start.format(fmt))
-            put("end_time_stamp", now.format(fmt))
-            put("minute_interval", "5")
-            put("is_get_point_dict", "0")
-        }).unwrap().resultData()
-        CounterRate.fromFrames(RealtimeParser.parseCounterFrames(data))
-    }.onFailure { if (it is AuthException) throw it }.getOrElse { CounterRate(null, null) }
 
     // ---------- Tageskurve ----------
 
@@ -255,6 +292,9 @@ class PvRepository private constructor(context: Context) {
 
     // ---------- Geräteebene (Netzleistung) ----------
 
+    /** Netz und Akku aus Gerätedaten (+ Bezug / + laden); [raw] = Rohwerte fürs Protokoll. */
+    private data class DeviceFlow(val gridW: Double?, val batteryW: Double?, val raw: String)
+
     private data class Device(val psKey: String, val type: Int, val name: String)
 
     private suspend fun devices(api: IsolarApi, bearer: String, plantId: String): List<Device> {
@@ -286,25 +326,29 @@ class PvRepository private constructor(context: Context) {
      * Gemerkt wird nur ein Gerät, das wirklich Netzwerte (13149/13121) liefert. Liefert das gemerkte Gerät nichts mehr,
      * wird beim nächsten Abruf neu gesucht (früher blieb ein falsch gewähltes Gerät für immer hängen → „Netzwert fehlt“).
      */
-    private suspend fun deviceData(api: IsolarApi, bearer: String, plantId: String): Pair<Double?, Double?> = runCatching {
+    private suspend fun deviceData(api: IsolarApi, bearer: String, plantId: String): DeviceFlow = runCatching {
+        suspend fun read(d: Device): DeviceFlow {
+            val data = deviceRealtime(api, bearer, d, RealtimeParser.DEVICE_POINTS, false)
+            val (grid, batt) = RealtimeParser.parseDevice(data)
+            return DeviceFlow(grid, batt, "Gerät typ ${d.type}: ${RealtimeParser.batteryRaw(data)}")
+        }
         val cachedKey = store.deviceKey
         if (cachedKey != null) {
-            val r = RealtimeParser.parseDevice(deviceRealtime(api, bearer, Device(cachedKey, store.deviceType, ""), RealtimeParser.DEVICE_POINTS, false))
-            if (r.first != null) return@runCatching r
+            val r = read(Device(cachedKey, store.deviceType, ""))
+            if (r.gridW != null) return@runCatching r
             store.deviceKey = null
         }
-        var batteryOnly: Pair<Double?, Double?> = null to null
+        var batteryOnly: DeviceFlow? = null
         for (d in candidates(devices(api, bearer, plantId))) {
-            val r = runCatching { RealtimeParser.parseDevice(deviceRealtime(api, bearer, d, RealtimeParser.DEVICE_POINTS, false)) }
-                .onFailure { if (it is AuthException) throw it }.getOrNull() ?: continue
-            if (r.first != null) {
+            val r = runCatching { read(d) }.onFailure { if (it is AuthException) throw it }.getOrNull() ?: continue
+            if (r.gridW != null) {
                 store.deviceKey = d.psKey; store.deviceType = d.type
                 return@runCatching r
             }
-            if (batteryOnly.second == null && r.second != null) batteryOnly = r
+            if (batteryOnly == null && r.batteryW != null) batteryOnly = r
         }
-        batteryOnly
-    }.onFailure { if (it is AuthException) throw it }.getOrElse { null to null }
+        batteryOnly ?: DeviceFlow(null, null, "kein Gerät lieferte Akku-Leistung")
+    }.onFailure { if (it is AuthException) throw it }.getOrElse { DeviceFlow(null, null, "Geräte: ${describe(it)}") }
 
     /**
      * Diagnose: fragt alle bekannten Messpunkte ab und liefert die, für die die Anlage Werte hat,
@@ -372,14 +416,14 @@ class PvRepository private constructor(context: Context) {
 
     /**
      * Holt alles frisch von iSolarCloud und schreibt es als Text: Anlagen-Messpunkte mit Name/Einheit, alle Geräte mit
-     * ihren Live-Messpunkten, die Tageszähler der letzten 40 min (daraus rechnet die App den Netzwert, wenn kein
-     * Live-Wert kommt) und das Ergebnis dieser Rechnung. Speichert nichts, Widget bleibt unverändert.
+     * ihren Live-Messpunkten, die Tageszähler der letzten 40 min (zum Vergleich) und den Rechenweg zum Netzwert. Speichert nichts, Widget bleibt unverändert.
      */
-    suspend fun liveCheck(): String {
-        val plantId = store.plantId ?: return "Keine Anlage ausgewählt"
+    suspend fun liveCheck(): Result<Pair<LiveFresh, String>> {
+        val plantId = store.plantId ?: return Result.failure(IllegalStateException("Keine Anlage ausgewählt"))
         return runCatching {
             authed { api, bearer ->
                 val out = StringBuilder()
+                val atMs = System.currentTimeMillis()
                 // 1. Anlage
                 val data = api.realtimeData(store.credentials.secretKey, bearer, body {
                     putJsonArray("ps_id_list") { add(JsonPrimitive(plantId)) }
@@ -398,14 +442,22 @@ class PvRepository private constructor(context: Context) {
                 if (list.isEmpty()) out.append("keine Geräte geliefert\n")
                 for (d in candidates(list)) {
                     out.append("\nGerät typ ${d.type} ${d.name} (${d.psKey})\n")
-                    val lines = devicePointIds(d.type).chunked(50).map { chunk ->
+                    // Unbekannter Gerätetyp: erst fragen, welche Messpunkte es dafür gibt
+                    val known = devicePointIds(d.type)
+                    val open = if (known != null) emptyList() else runCatching { openPoints(api, bearer, d.type) }
+                        .onFailure { if (it is AuthException) throw it }
+                        .getOrElse { out.append("Messpunkt-Liste: ${describe(it)}\n"); emptyList() }
+                    if (known == null) out.append("${open.size} Messpunkte laut iSolarCloud\n")
+                    if (open.isNotEmpty()) out.append(open.take(60).joinToString(", ") { "${it.first} ${it.second}" }).append("\n")
+                    val ids = known ?: open.map { it.first }.take(300).ifEmpty { RealtimeParser.DEVICE_POINTS }
+                    val lines = ids.chunked(50).map { chunk ->
                         runCatching { pointLines(deviceRealtime(api, bearer, d, chunk, true)) }
                             .onFailure { if (it is AuthException) throw it }
                             .getOrElse { "Fehler: ${describe(it)}" }
                     }.filter { it.isNotBlank() }
                     out.append(lines.joinToString("\n").ifEmpty { "keine Werte" }).append("\n")
                 }
-                val (devGrid, devBatt) = deviceData(api, bearer, plantId)
+                val (devGrid, devBatt, devRaw) = deviceData(api, bearer, plantId)
 
                 // 3. Tageszähler (Minutendaten)
                 out.append("\n== Tageszähler letzte 40 min (Wh) ==\n")
@@ -427,21 +479,40 @@ class PvRepository private constructor(context: Context) {
                 out.append("\n== Rechenweg der App (frisch) ==\n")
                 out.append("Netz live Anlage (83549/83328): ${w(values?.gridPowerW)}\n")
                 out.append("Netz live Gerät (13149 − 13121): ${w(devGrid)}\n")
-                out.append("Netz aus Tageszählern (Ø zwischen erstem und letztem Zählerstand): ${w(rate.gridW)}\n")
-                out.append("Akku live Gerät (13126 − 13150): ${w(devBatt)}\n")
-                out.append("Akku aus Tageszählern: ${w(rate.batteryW)}\n")
+                out.append("Nur zum Vergleich, Netz im Schnitt der letzten Minuten (Tageszähler): ${w(rate.gridW)}\n")
+                out.append("Akku live Gerät (13126 − 13150): ${LiveCompare.batteryText(devBatt)}\n")
+                out.append("  $devRaw\n")
+                out.append("Nur zum Vergleich, Akku aus Tageszählern: ${w(rate.batteryW)}\n")
                 val pv = values?.pvPowerW; val load = values?.loadPowerW
                 out.append("PV live: ${w(pv)}   Haus live: ${w(load)}\n")
-                if (pv != null && load != null) out.append("Zum Vergleich PV − Haus: ${w(pv - load)} (+ = Überschuss, ohne Akku)\n")
+                val batt = devBatt
+                val calculated = GridBalance.gridW(pv, load, batt, values?.batterySocPct != null)
+                out.append("Netz berechnet (Haus − PV + Akku): ${w(calculated)}\n")
                 val used = values?.gridPowerW ?: devGrid
                 out.append("→ Die App nimmt: ").append(when {
-                    used != null -> "Live-Wert ${w(used)}"
-                    rate.gridW != null -> "Tageszähler-Mittel ${w(rate.gridW)} (kein Live-Wert vorhanden)"
+                    used != null -> "Live-Wert ${w(used)}" + if (store.invertGridSign) ", Vorzeichen umgekehrt" else ""
+                    calculated != null -> "berechnet ${w(calculated)} (kein Live-Wert vorhanden)"
                     else -> "nichts (Netzwert fehlt)"
-                }).append(if (store.invertGridSign) ", Vorzeichen umgekehrt" else "").append("\n")
-                out.toString()
+                }).append("\n")
+                val live = used?.let { if (store.invertGridSign) -it else it }
+                LiveFresh(
+                    atMs = atMs, pvW = pv, loadW = load, socPct = values?.batterySocPct, gridW = live,
+                    batteryW = batt, points = mainPoints(data),
+                ) to out.toString()
             }
-        }.getOrElse { describe(it) }
+        }.recoverCatching { if (it is kotlinx.coroutines.CancellationException) throw it else throw IllegalStateException(describe(it)) }
+    }
+
+    /** Die fünf Messpunkte, auf die es beim Vergleich ankommt; fehlende bleiben sichtbar. */
+    private fun mainPoints(data: JsonObject): List<RawPoint> {
+        val point = RealtimeParser.deviceMap(data)
+        return listOf(
+            Triple("83033", "PV-Leistung", "W"), Triple("83106", "Hausverbrauch", "W"), Triple("83549", "Netzleistung", "W"),
+            Triple("83102", "Netzbezug heute", "Wh"), Triple("83072", "Einspeisung heute", "Wh"),
+        ).map { (id, name, unit) ->
+            val n = point?.str("p$id")?.trim()?.toDoubleOrNull()
+            RawPoint(id, name, n?.let { String.format(java.util.Locale.GERMANY, "%,.0f %s", it, unit) })
+        }
     }
 
     /** „p13149 Name = 0 W“ je Messpunkt mit Wert; Namen/Einheiten aus point_dict. */
@@ -459,16 +530,23 @@ class PvRepository private constructor(context: Context) {
     }
 
     /** Messpunkte, die je Gerätetyp abgefragt werden (bekannte Bereiche; die Cloud liefert nur vorhandene). */
-    private fun devicePointIds(type: Int): List<String> = when (type) {
+    private fun devicePointIds(type: Int): List<String>? = when (type) {
         14 -> (13001..13160).map { it.toString() }             // Energiespeichersystem / Hybrid-WR
         7 -> (8001..8080).map { it.toString() }                // Zähler
         1 -> (1..120).map { it.toString() }                    // Wechselrichter
-        else -> RealtimeParser.DEVICE_POINTS
-    }.distinct()
+        else -> null
+    }
+
+    /** Messpunkte (Nummer → Name), die iSolarCloud für einen Gerätetyp führt, z. B. iHomeManager (64). */
+    private suspend fun openPoints(api: IsolarApi, bearer: String, type: Int): List<Pair<String, String>> =
+        RealtimeParser.parseOpenPoints(api.openPointInfo(store.credentials.secretKey, bearer, body {
+            put("device_type", type); put("page", 1); put("size", 1000)
+        }).unwrap().resultData())
 
     private suspend fun counterFrameList(api: IsolarApi, bearer: String, plantId: String): List<CounterRate.Companion.Frame> {
         val now = java.time.LocalDateTime.now()
         val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
+        // nicht über Mitternacht zurück, dort springen die Tageszähler auf 0
         val start = maxOf(now.minusMinutes(40), now.toLocalDate().atStartOfDay())
         val data = api.minuteData(store.credentials.secretKey, bearer, body {
             putJsonArray("ps_id_list") { add(JsonPrimitive(plantId)) }
@@ -490,6 +568,9 @@ class PvRepository private constructor(context: Context) {
     }
 
     companion object {
+        /** Etwas unter 5 min, damit der 5-Minuten-Takt nie eine Runde auslässt. */
+        private const val CLOUD_EVERY_MS = 4 * 60_000L + 30_000L
+
         @Volatile private var instance: PvRepository? = null
         fun get(context: Context): PvRepository =
             instance ?: synchronized(this) {
