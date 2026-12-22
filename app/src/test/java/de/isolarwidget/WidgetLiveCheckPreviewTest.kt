@@ -1,0 +1,84 @@
+package de.isolarwidget
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import de.isolarwidget.data.cache.PvSnapshot
+import de.isolarwidget.data.cache.PvValues
+import de.isolarwidget.data.cache.SyncStatus
+import de.isolarwidget.logic.LiveFresh
+import de.isolarwidget.logic.RawPoint
+import de.isolarwidget.settings.ThemeMode
+import de.isolarwidget.ui.DayTiles
+import de.isolarwidget.ui.HeroCard
+import de.isolarwidget.ui.LiveCheckEntry
+import de.isolarwidget.ui.LiveCheckResult
+import de.isolarwidget.ui.LiveCheckScreen
+import de.isolarwidget.ui.theme.Pv
+import de.isolarwidget.ui.theme.PvTheme
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/** Rendert Einstieg und Ansicht der Live-Prüfung mit Beispieldaten (build/previews/app_live_*.png). */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], application = android.app.Application::class, qualifiers = "w400dp-h880dp-xhdpi")
+class WidgetLiveCheckPreviewTest {
+    private val out = File("build/previews").apply { mkdirs() }
+    private val at = System.currentTimeMillis()
+    private val snap = PvSnapshot(
+        PvValues(751.0, 46.0, 58.0, 2.3, loadPowerW = 751.0, consumptionTodayKwh = 7.4, gridFromCounters = true,
+            gridBasis = "11:28 → 11:58: +29 Wh Bezug in 30 min"),
+        at - 5 * 60_000L, null, SyncStatus.OK, null, false,
+    )
+    private val fresh = LiveFresh(at, 751.0, 751.0, 46.0, null, 0.0, true, listOf(
+        RawPoint("83033", "PV-Leistung", "751 W"), RawPoint("83106", "Hausverbrauch", "751 W"), RawPoint("83549", "Netzleistung", null),
+        RawPoint("83102", "Netzbezug heute", "5.129 Wh"), RawPoint("83072", "Einspeisung heute", "0 Wh"),
+    ))
+
+    private fun render(name: String, mode: ThemeMode, content: @Composable () -> Unit) {
+        try {
+            val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+            activity.setContent { PvTheme(mode) { Box(Modifier.fillMaxSize().background(Pv.background)) { content() } } }
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            val v = activity.window.decorView
+            val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+            v.draw(Canvas(bmp))
+            File(out, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        } catch (t: Throwable) {
+            File(out, name.replace(".png", "_fehler.txt")).writeText(t.stackTraceToString())
+            throw t
+        }
+    }
+
+    private fun screen(name: String, mode: ThemeMode) =
+        render(name, mode) { LiveCheckScreen(LiveCheckResult(snap, fresh, null, "Text"), false, {}, {}) }
+
+    @Test fun dark() = screen("app_live_pruefung.png", ThemeMode.DUNKEL)
+    @Test fun light() = screen("app_live_pruefung_hell.png", ThemeMode.HELL)
+    @Test @Config(qualifiers = "w800dp-h880dp-xhdpi") fun foldable() = screen("app_live_pruefung_breit.png", ThemeMode.DUNKEL)
+    @Test fun entry() = render("app_live_einstieg.png", ThemeMode.DUNKEL) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            HeroCard(snap) {}
+            DayTiles(snap.values)
+            LiveCheckEntry(true) {}
+            LiveCheckEntry(false) {}
+        }
+    }
+}

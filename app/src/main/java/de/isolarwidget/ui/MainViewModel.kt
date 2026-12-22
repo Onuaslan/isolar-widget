@@ -41,8 +41,10 @@ data class UiState(
     val busy: Boolean = false,
     val message: String? = null,
     val diagnostics: String? = null,
-    /** Text der Live-Prüfung (Widget-Stand gegen frische Cloud-Werte), null = noch nicht ausgeführt. */
-    val liveCheck: String? = null,
+    /** Live-Prüfung (Widget-Stand gegen frische Cloud-Werte), null = noch nicht ausgeführt. */
+    val liveCheck: LiveCheckResult? = null,
+    /** Live-Prüfung noch nie geöffnet: Einstieg mit „NEU“ hervorheben. */
+    val liveCheckNew: Boolean = false,
     val liveCheckBusy: Boolean = false,
 )
 
@@ -119,7 +121,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun initialState(): UiState {
         val c = repo.store.credentials
         return UiState(c.region, c.appKey, c.secretKey, c.appId, repo.isLoggedIn, emptyList(),
-            repo.store.plantName, repo.store.invertGridSign)
+            repo.store.plantName, repo.store.invertGridSign,
+            liveCheckNew = !getApplication<Application>().getSharedPreferences("ui_hints", android.content.Context.MODE_PRIVATE).getBoolean("live_check_seen", false))
     }
 
     fun edit(transform: (UiState) -> UiState) = _ui.update(transform)
@@ -192,8 +195,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(busy = false, diagnostics = text) }
     }
 
+    private val hints = app.getSharedPreferences("ui_hints", android.content.Context.MODE_PRIVATE)
+
+    /** Live-Prüfung öffnen: frisch abrufen, „NEU“ ab jetzt ausblenden. */
+    fun openLiveCheck() {
+        hints.edit().putBoolean("live_check_seen", true).apply()
+        _ui.update { it.copy(liveCheckNew = false, liveCheck = null) }
+        runLiveCheck()
+    }
+
     /** Live-Prüfung: zeigt, was das Widget gerade anzeigt, und daneben alles frisch von iSolarCloud. Ändert nichts. */
     fun runLiveCheck() = viewModelScope.launch {
+        if (_ui.value.liveCheckBusy) return@launch
         _ui.update { it.copy(liveCheckBusy = true) }
         val now = System.currentTimeMillis()
         val snap = repo.cache.current()
@@ -215,7 +228,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             append("Heute: Bezug ${Format.number(v?.gridBuyTodayKwh)} kWh, Einspeisung ${Format.number(v?.feedInTodayKwh)} kWh\n\n")
         }
         val fresh = repo.liveCheck()
-        _ui.update { it.copy(liveCheckBusy = false, liveCheck = widget + fresh) }
+        val error = fresh.exceptionOrNull()?.message
+        val result = LiveCheckResult(snap, fresh.getOrNull()?.first, error, widget + (fresh.getOrNull()?.second ?: "Fehler: $error"))
+        _ui.update { it.copy(liveCheckBusy = false, liveCheck = result) }
     }
 
     fun syncNow() = viewModelScope.launch {

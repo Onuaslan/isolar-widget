@@ -118,6 +118,40 @@ class LogicTest {
         assertNull(cr.from(counters(null, 0.2), now - 15 * 60_000L, counters(5.0, 0.2), now).gridW)
     }
 
+    private fun fresh(pv: Double?, load: Double?, grid: Double? = null, batt: Double? = 0.0) =
+        de.isolarwidget.logic.LiveFresh(now, pv, load, 50.0, grid, batt, batteryLive = true)
+
+    private fun gridRow(v: de.isolarwidget.data.cache.PvValues, f: de.isolarwidget.logic.LiveFresh) =
+        de.isolarwidget.logic.LiveCompare.rows(v, f).last()
+
+    /** Onurs Fall (22.12.2026): Widget 58 W Bezug, iSolarCloud 751 W PV = 751 W Haus, 0 W Netz. */
+    @Test fun liveCheckMarksWrongGridValue() {
+        val v = vals(751.0, 751.0, grid = 58.0)
+        val rows = de.isolarwidget.logic.LiveCompare.rows(v, fresh(751.0, 751.0))
+        assertEquals(listOf("GLEICH", "GLEICH", "GLEICH", "ANDERS"), rows.map { it.status.name })
+        assertEquals("58 W Bezug" to "kein Live-Wert", rows.last().widget to rows.last().cloud)
+        assertEquals("Kontrolle: PV 751 W − Haus 751 W = 0 W", rows.last().note)
+        assertEquals("ANDERS", gridRow(v, fresh(751.0, 751.0, grid = 0.0)).status.name)
+    }
+
+    @Test fun liveCheckRespectsBattery() {
+        // nachts versorgt der Akku das Haus: 0 W Netz ist richtig
+        assertEquals("GLEICH", gridRow(vals(0.0, 500.0, grid = 0.0), fresh(0.0, 500.0, batt = -500.0)).status.name)
+        // Akku unbekannt: Abweichung ist kein Beweis für einen Fehler
+        assertEquals("UNKLAR", gridRow(vals(0.0, 500.0, grid = 0.0), fresh(0.0, 500.0, batt = null)).status.name)
+        assertEquals("UNKLAR", gridRow(vals(0.0, 500.0), fresh(0.0, 500.0)).status.name)
+    }
+
+    @Test fun liveCheckExplainsCounterAverage() {
+        val z = java.time.ZoneId.of("UTC")
+        val t = java.time.LocalDateTime.of(2026, 12, 22, 11, 28).atZone(z).toInstant().toEpochMilli()
+        val basis = de.isolarwidget.logic.LiveCompare.basisText(t, t + 30 * 60_000L, 0.029, 0.0, z)
+        assertEquals("11:28 → 11:58: +29 Wh Bezug in 30 min", basis)
+        val r = de.isolarwidget.logic.LiveCompare.reason(vals(751.0, 751.0, grid = 58.0).copy(gridFromCounters = true, gridBasis = basis), t)
+        assertEquals("Woher kommen die 58 W?", r.title)
+        assertEquals("$basis = 58 W", r.detail)
+    }
+
     @Test fun quotas() {
         assertEquals(82.0, Quotas.autarky(10.0, 1.8)!!, 0.01)
         assertEquals(91.0, Quotas.selfConsumption(10.0, 0.9)!!, 0.01)

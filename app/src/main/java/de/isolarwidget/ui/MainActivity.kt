@@ -151,12 +151,23 @@ class MainActivity : ComponentActivity() {
                 notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+        var showLiveCheck by rememberSaveable { mutableStateOf(false) }
+        val homeScroll = rememberScrollState()
+        if (showLiveCheck) {
+            // Nach Neustart des Prozesses ist die Ansicht noch offen, das Ergebnis aber weg
+            LaunchedEffect(Unit) { if (ui.liveCheck == null) vm.runLiveCheck() }
+            LiveCheckScreen(ui.liveCheck, ui.liveCheckBusy, onRefresh = { vm.runLiveCheck() }, onBack = { showLiveCheck = false })
+            return
+        }
+        val liveCheckEntry: @Composable () -> Unit = {
+            if (ui.loggedIn && ui.selectedPlantName != null) LiveCheckEntry(ui.liveCheckNew) { vm.openLiveCheck(); showLiveCheck = true }
+        }
         // Herunterziehen = sofort neu abrufen
         PullToRefreshBox(isRefreshing = snap.syncing, onRefresh = { vm.syncNow() }, modifier = Modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 600.dp
             Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                Modifier.fillMaxSize().verticalScroll(homeScroll)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
                     .padding(horizontal = 18.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -173,6 +184,7 @@ class MainActivity : ComponentActivity() {
                             HeroCard(snap, onRefresh = { vm.syncNow() })
                             SunForecastCard(outlook, cfg, snap.values?.dailyYieldKwh, onSetup = { showSettings = true })
                             DayTiles(snap.values)
+                            liveCheckEntry()
                             NowCard(snap, cfg)
                             WeekMiniCard(history, snap.values)
                         }
@@ -189,6 +201,7 @@ class MainActivity : ComponentActivity() {
                     HeroCard(snap, onRefresh = { vm.syncNow() })
                     SunForecastCard(outlook, cfg, snap.values?.dailyYieldKwh, onSetup = { showSettings = true })
                     DayTiles(snap.values)
+                    liveCheckEntry()
                     DayCurveCard(snap)
                     YieldsCard(history, snap.values)
                     TodayCard(snap.values)
@@ -303,20 +316,6 @@ class MainActivity : ComponentActivity() {
                     val clipboard = LocalClipboardManager.current
                     TextButton(onClick = { clipboard.setText(AnnotatedString(d)) }) { Text("Diagnose kopieren") }
                     SelectionContainer { Text(d, fontSize = 12.sp) }
-                }
-                // Live-Prüfung: Widget-Stand neben den frischen Rohwerten von iSolarCloud (nur lesen)
-                val liveClipboard = LocalClipboardManager.current
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = { vm.runLiveCheck() }, enabled = !ui.liveCheckBusy) {
-                        Text(if (ui.liveCheck == null) "Live-Prüfung" else "Neu abrufen")
-                    }
-                    ui.liveCheck?.let { t ->
-                        TextButton(onClick = { liveClipboard.setText(AnnotatedString(t)) }) { Text("Kopieren") }
-                    }
-                }
-                if (ui.liveCheckBusy) Text("Rufe Live-Daten ab …", color = Pv.Sub, fontSize = 12.sp)
-                ui.liveCheck?.let { t ->
-                    SelectionContainer { Text(t, fontSize = 11.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) }
                 }
                 Text(
                     "Datenschutz: Zugangsdaten bleiben verschlüsselt auf diesem Gerät. Die App spricht nur mit iSolarCloud.",

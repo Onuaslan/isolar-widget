@@ -25,6 +25,8 @@ data class PvValues(
     val countersAtMs: Long? = null,
     /** true = Netzwert stammt aus den Tageszählern (mittlere Leistung), nicht aus einer Momentanmessung. */
     val gridFromCounters: Boolean = false,
+    /** Zeitraum und Zählerzuwachs hinter einem Netzwert aus den Tageszählern (Klartext für die Live-Prüfung). */
+    val gridBasis: String? = null,
 )
 
 /**

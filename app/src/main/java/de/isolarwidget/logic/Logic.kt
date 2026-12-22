@@ -110,6 +110,17 @@ data class CounterRate(val gridW: Double?, val batteryW: Double?) {
         /** Ein Zeitpunkt aus den 5-Minuten-Daten der Cloud: Zählerstände in kWh. */
         data class Frame(val ms: Long, val buy: Double?, val feed: Double?, val charge: Double?, val discharge: Double?)
 
+        /** Ältester (höchstens 40 min alter) und neuester Zeitpunkt, an dem beide Zähler lesbar sind. */
+        private fun span(frames: List<Frame>, a: (Frame) -> Double?, b: (Frame) -> Double?): Pair<Frame, Frame>? {
+            val f = frames.filter { a(it) != null && b(it) != null }.sortedBy { it.ms }
+            val last = f.lastOrNull() ?: return null
+            val first = f.firstOrNull { last.ms - it.ms <= MAX_MS } ?: return null
+            return first to last
+        }
+
+        /** Zeitraum, aus dem [fromFrames] den Netzwert rechnet. */
+        fun gridSpan(frames: List<Frame>): Pair<Frame, Frame>? = span(frames, Frame::buy, Frame::feed)
+
         /**
          * Aus den Minutendaten der letzten ≈ 40 min (Zeitstempel der Cloud): mittlere Leistung zwischen dem ältesten und
          * dem neuesten Zählerstand. Klappt schon beim ersten Abruf. Bewegt sich ein Zählerpaar über ≥ 15 min nicht,
@@ -117,9 +128,7 @@ data class CounterRate(val gridW: Double?, val batteryW: Double?) {
          */
         fun fromFrames(frames: List<Frame>): CounterRate {
             fun pair(a: (Frame) -> Double?, b: (Frame) -> Double?): Double? {
-                val f = frames.filter { a(it) != null && b(it) != null }.sortedBy { it.ms }
-                val last = f.lastOrNull() ?: return null
-                val first = f.firstOrNull { last.ms - it.ms <= MAX_MS } ?: return null
+                val (first, last) = span(frames, a, b) ?: return null
                 val dt = last.ms - first.ms
                 if (dt < MIN_SPAN_MS) return null
                 val da = a(last)!! - a(first)!!; val db = b(last)!! - b(first)!!
