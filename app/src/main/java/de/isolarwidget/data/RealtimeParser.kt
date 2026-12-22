@@ -68,6 +68,14 @@ object RealtimeParser {
         return "13126=${p.str("p$DEV_BATT_CHARGE") ?: "–"} 13150=${p.str("p$DEV_BATT_DISCHARGE") ?: "–"}${timeText(p)}"
     }
 
+    /** getOpenPointInfo → (Nummer, Name). Der Name heißt je nach API-Version unterschiedlich. */
+    fun parseOpenPoints(resultData: JsonObject): List<Pair<String, String>> =
+        (resultData["pageList"] as? JsonArray).orEmpty().mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val id = o.str("point_id") ?: return@mapNotNull null
+            id to (o.str("point_name") ?: o.str("point_name_en") ?: o.str("point_name_cn")).orEmpty()
+        }
+
     /** Zeitangaben, die iSolarCloud zu den Werten mitliefert (Feldname je nach Anlage), sonst leer. */
     fun timeText(point: JsonObject?): String = point?.keys.orEmpty().filter { "time" in it.lowercase() }
         .mapNotNull { k -> point!!.str(k)?.takeIf { it.isNotBlank() && it != "--" }?.let { " $k=$it" } }.joinToString("")

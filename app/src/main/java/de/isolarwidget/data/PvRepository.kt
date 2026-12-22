@@ -388,7 +388,15 @@ class PvRepository private constructor(context: Context) {
                 if (list.isEmpty()) out.append("keine Geräte geliefert\n")
                 for (d in candidates(list)) {
                     out.append("\nGerät typ ${d.type} ${d.name} (${d.psKey})\n")
-                    val lines = devicePointIds(d.type).chunked(50).map { chunk ->
+                    // Unbekannter Gerätetyp: erst fragen, welche Messpunkte es dafür gibt
+                    val known = devicePointIds(d.type)
+                    val open = if (known != null) emptyList() else runCatching { openPoints(api, bearer, d.type) }
+                        .onFailure { if (it is AuthException) throw it }
+                        .getOrElse { out.append("Messpunkt-Liste: ${describe(it)}\n"); emptyList() }
+                    if (known == null) out.append("${open.size} Messpunkte laut iSolarCloud\n")
+                    if (open.isNotEmpty()) out.append(open.take(60).joinToString(", ") { "${it.first} ${it.second}" }).append("\n")
+                    val ids = known ?: open.map { it.first }.take(300).ifEmpty { RealtimeParser.DEVICE_POINTS }
+                    val lines = ids.chunked(50).map { chunk ->
                         runCatching { pointLines(deviceRealtime(api, bearer, d, chunk, true)) }
                             .onFailure { if (it is AuthException) throw it }
                             .getOrElse { "Fehler: ${describe(it)}" }
@@ -468,12 +476,18 @@ class PvRepository private constructor(context: Context) {
     }
 
     /** Messpunkte, die je Gerätetyp abgefragt werden (bekannte Bereiche; die Cloud liefert nur vorhandene). */
-    private fun devicePointIds(type: Int): List<String> = when (type) {
+    private fun devicePointIds(type: Int): List<String>? = when (type) {
         14 -> (13001..13160).map { it.toString() }             // Energiespeichersystem / Hybrid-WR
         7 -> (8001..8080).map { it.toString() }                // Zähler
         1 -> (1..120).map { it.toString() }                    // Wechselrichter
-        else -> RealtimeParser.DEVICE_POINTS
-    }.distinct()
+        else -> null
+    }
+
+    /** Messpunkte (Nummer → Name), die iSolarCloud für einen Gerätetyp führt, z. B. iHomeManager (64). */
+    private suspend fun openPoints(api: IsolarApi, bearer: String, type: Int): List<Pair<String, String>> =
+        RealtimeParser.parseOpenPoints(api.openPointInfo(store.credentials.secretKey, bearer, body {
+            put("device_type", type); put("page", 1); put("size", 1000)
+        }).unwrap().resultData())
 
     private suspend fun counterFrameList(api: IsolarApi, bearer: String, plantId: String): List<CounterRate.Companion.Frame> {
         val now = java.time.LocalDateTime.now()

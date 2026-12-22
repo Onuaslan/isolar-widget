@@ -53,7 +53,8 @@ object SyncRunner {
             )
             settings.saveNotifyState(state)
             Notifier.apply(app, actions)
-            repo.backfillHistory()
+            // Eigener Auftrag: Das Nachladen dauert, und ein Tipp auf „Aktualisieren“ ginge so lange ins Leere
+            SyncScheduler.backfill(app)
         }
         // Sonnen-Prognose höchstens alle 3 h; Fehler (offline) ändern nichts am Rest
         val fc = settings.current().forecast

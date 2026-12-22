@@ -152,11 +152,16 @@ class MainActivity : ComponentActivity() {
             }
         }
         var showLiveCheck by rememberSaveable { mutableStateOf(false) }
+        var showWpTest by rememberSaveable { mutableStateOf(false) }
         val homeScroll = rememberScrollState()
         if (showLiveCheck) {
             // Nach Neustart des Prozesses ist die Ansicht noch offen, das Ergebnis aber weg
             LaunchedEffect(Unit) { if (ui.liveCheck == null) vm.runLiveCheck() }
             LiveCheckScreen(ui.liveCheck, ui.liveCheckBusy, onRefresh = { vm.runLiveCheck() }, onBack = { showLiveCheck = false })
+            return
+        }
+        if (showWpTest) {
+            WpTestScreen(ui.wpTests, linkOn = cfg.heatPumpLink, onSend = { v, dry -> vm.sendWpTest(v, dry) }, onBack = { showWpTest = false })
             return
         }
         val liveCheckEntry: @Composable () -> Unit = {
@@ -228,7 +233,7 @@ class MainActivity : ComponentActivity() {
                             }
                             LiveCard(cfg, { t -> askPermission(); update(t) }, ::openAppSettings)
                             NotificationsCard(cfg) { t -> askPermission(); update(t) }
-                            WpControlCard(cfg, remember { de.isolarwidget.link.HeatPumpLink.isInstalled(this@MainActivity) }, update)
+                            WpControlCard(cfg, remember { de.isolarwidget.link.HeatPumpLink.isInstalled(this@MainActivity) }, update, onTest = { showWpTest = true })
                             ForecastSettingsCard(cfg, update, usePhoneLocation, locationMessage)
                             PricesCard(cfg, update)
                             AppearanceCard(cfg, update)

@@ -149,7 +149,7 @@ class LogicTest {
         assertEquals(de.isolarwidget.logic.Ampel.GRUEN to de.isolarwidget.logic.PowerFlow.IN_BATTERIE, a.ampel to a.flow)
         // Ohne Live-Wert vom Akku lieber keine Zahl als eine falsche
         assertNull(de.isolarwidget.logic.GridBalance.gridW(675.0, 282.0, null, true))
-        val row = de.isolarwidget.logic.LiveCompare.rows(v, fresh(675.0, 282.0, batt = 389.0)).single { it.label == "Akku-Leistung" }
+        val row = de.isolarwidget.logic.LiveCompare.rows(v, fresh(675.0, 282.0, batt = 389.0)).single { it.label == "Akku W" }
         assertEquals("lädt 389 W" to "GLEICH", row.widget to row.status.name)
         assertEquals("gibt 800 W", de.isolarwidget.logic.LiveCompare.batteryText(-800.0))
     }

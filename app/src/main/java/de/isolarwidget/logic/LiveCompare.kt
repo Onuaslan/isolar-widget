@@ -51,13 +51,13 @@ object LiveCompare {
 
     private fun soc(w: Double?, c: Double?): LiveRow {
         val s = if (w == null || c == null) LiveStatus.UNKLAR else if (abs(w - c) <= 2.0) LiveStatus.GLEICH else LiveStatus.ANDERS
-        return LiveRow("Akku", Format.percent(w), Format.percent(c), s, changed(s))
+        return LiveRow("Akku %", Format.percent(w), Format.percent(c), s, changed(s))
     }
 
     private fun battery(v: PvValues?, f: LiveFresh): LiveRow {
         val w = v?.batteryPowerW; val c = f.batteryW
         val s = if (w == null || c == null) LiveStatus.UNKLAR else if (samePower(w, c)) LiveStatus.GLEICH else LiveStatus.ANDERS
-        return LiveRow("Akku-Leistung", batteryText(w), batteryText(c), s, changed(s))
+        return LiveRow("Akku W", batteryText(w), batteryText(c), s, changed(s))
     }
 
     /** Akku-Leistung mit Richtung: „lädt 389 W“, „gibt 800 W“, „0 W“. */

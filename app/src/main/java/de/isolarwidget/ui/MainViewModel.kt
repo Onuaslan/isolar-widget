@@ -28,6 +28,11 @@ import kotlinx.coroutines.flow.map
 import de.isolarwidget.data.forecast.ForecastRepository
 import de.isolarwidget.data.forecast.PhoneLocation
 import de.isolarwidget.data.forecast.SunOutlook
+import de.isolarwidget.link.HeatPumpLink
+import de.isolarwidget.logic.WpAnswer
+import de.isolarwidget.logic.WpOutcome
+import de.isolarwidget.logic.WpTestRun
+import de.isolarwidget.logic.WpTestValues
 
 data class UiState(
     val region: Region,
@@ -46,6 +51,8 @@ data class UiState(
     /** Live-Prüfung noch nie geöffnet: Einstieg mit „NEU“ hervorheben. */
     val liveCheckNew: Boolean = false,
     val liveCheckBusy: Boolean = false,
+    /** Livetest für WP Control, neueste zuerst; nur solange die App läuft. */
+    val wpTests: List<WpTestRun> = emptyList(),
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -123,6 +130,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return UiState(c.region, c.appKey, c.secretKey, c.appId, repo.isLoggedIn, emptyList(),
             repo.store.plantName, repo.store.invertGridSign,
             liveCheckNew = !getApplication<Application>().getSharedPreferences("ui_hints", android.content.Context.MODE_PRIVATE).getBoolean("live_check_seen", false))
+    }
+
+    /** Testwerte an WP Control senden und auf die Antwort warten. Ändert weder Cache noch Einstellungen. */
+    fun sendWpTest(values: WpTestValues, dryRun: Boolean) = viewModelScope.launch {
+        if (_ui.value.wpTests.firstOrNull()?.let { it.answers == null } == true) return@launch
+        val run = WpTestRun(System.currentTimeMillis(), values, dryRun)
+        _ui.update { it.copy(wpTests = (listOf(run) + it.wpTests).take(10)) }
+        val answers = runCatching { HeatPumpLink.test(getApplication(), values.toPvValues(), dryRun) }
+            .getOrElse { listOf(WpAnswer(WpOutcome.ERROR, it.message ?: it.javaClass.simpleName)) }
+        _ui.update { s -> s.copy(wpTests = s.wpTests.map { if (it === run) it.copy(answers = answers) else it }) }
     }
 
     fun edit(transform: (UiState) -> UiState) = _ui.update(transform)
