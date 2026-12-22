@@ -368,6 +368,119 @@ class PvRepository private constructor(context: Context) {
         extra()
     }
 
+    // ---------- Live-Prüfung (nur lesen, ändert nichts am Cache) ----------
+
+    /**
+     * Holt alles frisch von iSolarCloud und schreibt es als Text: Anlagen-Messpunkte mit Name/Einheit, alle Geräte mit
+     * ihren Live-Messpunkten, die Tageszähler der letzten 40 min (daraus rechnet die App den Netzwert, wenn kein
+     * Live-Wert kommt) und das Ergebnis dieser Rechnung. Speichert nichts, Widget bleibt unverändert.
+     */
+    suspend fun liveCheck(): String {
+        val plantId = store.plantId ?: return "Keine Anlage ausgewählt"
+        return runCatching {
+            authed { api, bearer ->
+                val out = StringBuilder()
+                // 1. Anlage
+                val data = api.realtimeData(store.credentials.secretKey, bearer, body {
+                    putJsonArray("ps_id_list") { add(JsonPrimitive(plantId)) }
+                    putJsonArray("point_id_list") { RealtimeParser.DIAGNOSTIC_POINTS.forEach { add(JsonPrimitive(it)) } }
+                    put("is_get_point_dict", "1")
+                }).unwrap().resultData()
+                val values = runCatching { RealtimeParser.parse(data, plantId, false) }.getOrNull()
+                out.append("== Anlage (frisch von iSolarCloud) ==\n")
+                out.append(pointLines(data).ifEmpty { "keine Messpunkte mit Werten" }).append("\n")
+
+                // 2. Geräte
+                out.append("\n== Geräte ==\n")
+                val list = runCatching { devices(api, bearer, plantId) }
+                    .onFailure { if (it is AuthException) throw it }
+                    .getOrElse { out.append("Geräteliste: ${describe(it)}\n"); emptyList() }
+                if (list.isEmpty()) out.append("keine Geräte geliefert\n")
+                for (d in candidates(list)) {
+                    out.append("\nGerät typ ${d.type} ${d.name} (${d.psKey})\n")
+                    val lines = devicePointIds(d.type).chunked(50).map { chunk ->
+                        runCatching { pointLines(deviceRealtime(api, bearer, d, chunk, true)) }
+                            .onFailure { if (it is AuthException) throw it }
+                            .getOrElse { "Fehler: ${describe(it)}" }
+                    }.filter { it.isNotBlank() }
+                    out.append(lines.joinToString("\n").ifEmpty { "keine Werte" }).append("\n")
+                }
+                val (devGrid, devBatt) = deviceData(api, bearer, plantId)
+
+                // 3. Tageszähler (Minutendaten)
+                out.append("\n== Tageszähler letzte 40 min (Wh) ==\n")
+                out.append("Uhrzeit   Bezug(83102) Einsp.(83072) Laden(83322) Entl.(83323)\n")
+                val frames = runCatching { counterFrameList(api, bearer, plantId) }
+                    .onFailure { if (it is AuthException) throw it }
+                    .getOrElse { out.append("Fehler: ${describe(it)}\n"); emptyList() }
+                val tf = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")
+                fun wh(k: Double?) = k?.let { Math.round(it * 1000).toString() } ?: "–"
+                frames.sortedBy { it.ms }.forEach { f ->
+                    val t = java.time.Instant.ofEpochMilli(f.ms).atZone(java.time.ZoneId.systemDefault()).format(tf)
+                    out.append("$t  ${wh(f.buy).padStart(10)} ${wh(f.feed).padStart(12)} ${wh(f.charge).padStart(12)} ${wh(f.discharge).padStart(12)}\n")
+                }
+                if (frames.isEmpty()) out.append("keine Minutendaten\n")
+                val rate = CounterRate.fromFrames(frames)
+
+                // 4. Rechenweg
+                fun w(x: Double?) = x?.let { "${Math.round(it)} W" } ?: "–"
+                out.append("\n== Rechenweg der App (frisch) ==\n")
+                out.append("Netz live Anlage (83549/83328): ${w(values?.gridPowerW)}\n")
+                out.append("Netz live Gerät (13149 − 13121): ${w(devGrid)}\n")
+                out.append("Netz aus Tageszählern (Ø zwischen erstem und letztem Zählerstand): ${w(rate.gridW)}\n")
+                out.append("Akku live Gerät (13126 − 13150): ${w(devBatt)}\n")
+                out.append("Akku aus Tageszählern: ${w(rate.batteryW)}\n")
+                val pv = values?.pvPowerW; val load = values?.loadPowerW
+                out.append("PV live: ${w(pv)}   Haus live: ${w(load)}\n")
+                if (pv != null && load != null) out.append("Zum Vergleich PV − Haus: ${w(pv - load)} (+ = Überschuss, ohne Akku)\n")
+                val used = values?.gridPowerW ?: devGrid
+                out.append("→ Die App nimmt: ").append(when {
+                    used != null -> "Live-Wert ${w(used)}"
+                    rate.gridW != null -> "Tageszähler-Mittel ${w(rate.gridW)} (kein Live-Wert vorhanden)"
+                    else -> "nichts (Netzwert fehlt)"
+                }).append(if (store.invertGridSign) ", Vorzeichen umgekehrt" else "").append("\n")
+                out.toString()
+            }
+        }.getOrElse { describe(it) }
+    }
+
+    /** „p13149 Name = 0 W“ je Messpunkt mit Wert; Namen/Einheiten aus point_dict. */
+    private fun pointLines(data: JsonObject): String {
+        val dict = (data["point_dict"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+            .associateBy { it.str("point_id").orEmpty() }
+        val point = RealtimeParser.deviceMap(data) ?: return ""
+        return point.keys.filter { it.startsWith("p") && it.drop(1).all(Char::isDigit) }
+            .sortedBy { it.drop(1).toIntOrNull() ?: 0 }
+            .mapNotNull { k ->
+                val v = point.str(k)?.takeIf { it.isNotBlank() && it != "--" } ?: return@mapNotNull null
+                val d = dict[k.drop(1)]
+                "$k ${d?.str("point_name").orEmpty()} = $v ${d?.str("point_unit").orEmpty()}".trim()
+            }.joinToString("\n")
+    }
+
+    /** Messpunkte, die je Gerätetyp abgefragt werden (bekannte Bereiche; die Cloud liefert nur vorhandene). */
+    private fun devicePointIds(type: Int): List<String> = when (type) {
+        14 -> (13001..13160).map { it.toString() }             // Energiespeichersystem / Hybrid-WR
+        7 -> (8001..8080).map { it.toString() }                // Zähler
+        1 -> (1..120).map { it.toString() }                    // Wechselrichter
+        else -> RealtimeParser.DEVICE_POINTS
+    }.distinct()
+
+    private suspend fun counterFrameList(api: IsolarApi, bearer: String, plantId: String): List<CounterRate.Companion.Frame> {
+        val now = java.time.LocalDateTime.now()
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
+        val start = maxOf(now.minusMinutes(40), now.toLocalDate().atStartOfDay())
+        val data = api.minuteData(store.credentials.secretKey, bearer, body {
+            putJsonArray("ps_id_list") { add(JsonPrimitive(plantId)) }
+            put("points", RealtimeParser.COUNTER_POINTS.joinToString(",") { "p$it" })
+            put("start_time_stamp", start.format(fmt))
+            put("end_time_stamp", now.format(fmt))
+            put("minute_interval", "5")
+            put("is_get_point_dict", "0")
+        }).unwrap().resultData()
+        return RealtimeParser.parseCounterFrames(data)
+    }
+
     private fun describe(t: Throwable): String = when (t) {
         is AuthException -> "Anmeldung: ${t.message}"
         is IOException -> "Keine Verbindung"

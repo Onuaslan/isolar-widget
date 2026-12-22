@@ -41,6 +41,9 @@ data class UiState(
     val busy: Boolean = false,
     val message: String? = null,
     val diagnostics: String? = null,
+    /** Text der Live-Prüfung (Widget-Stand gegen frische Cloud-Werte), null = noch nicht ausgeführt. */
+    val liveCheck: String? = null,
+    val liveCheckBusy: Boolean = false,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -187,6 +190,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(busy = true, diagnostics = null) }
         val text = repo.diagnose()
         _ui.update { it.copy(busy = false, diagnostics = text) }
+    }
+
+    /** Live-Prüfung: zeigt, was das Widget gerade anzeigt, und daneben alles frisch von iSolarCloud. Ändert nichts. */
+    fun runLiveCheck() = viewModelScope.launch {
+        _ui.update { it.copy(liveCheckBusy = true) }
+        val now = System.currentTimeMillis()
+        val snap = repo.cache.current()
+        val cfg = settingsStore.current()
+        val v = snap.values
+        val amp = de.isolarwidget.logic.Surplus.ampel(v, cfg.ampelGreenW, snap.lastUpdatedEpochMs, now)
+        val tf = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss")
+        fun at(ms: Long?) = ms?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(tf) } ?: "–"
+        fun w(x: Double?) = x?.let { "${Math.round(it)} W" } ?: "–"
+        val widget = buildString {
+            append("Live-Prüfung ${at(now)}\n\n")
+            append("== Widget zeigt (Stand ${at(snap.lastUpdatedEpochMs)}) ==\n")
+            append("Ampel: ${Format.ampel(amp)}\n")
+            append("Netz: ${w(v?.gridPowerW)} (+ Bezug / − Einspeisung)\n")
+            append("Netzwert-Quelle: ${if (v?.gridFromCounters == true) "Tageszähler-Mittel (kein Live-Wert)" else if (v?.gridPowerW != null) "Live-Wert" else "keine"}")
+            append(" · letzter Abruf: ${repo.lastSource}\n")
+            append("Akku: ${w(v?.batteryPowerW)}${if (v?.batteryMeasured == false) " (nicht gemessen)" else ""}\n")
+            append("PV: ${w(v?.pvPowerW)}   Haus: ${w(v?.loadPowerW)}   Akku-Stand: ${v?.batterySocPct?.let { "${Math.round(it)} %" } ?: "–"}\n")
+            append("Heute: Bezug ${Format.number(v?.gridBuyTodayKwh)} kWh, Einspeisung ${Format.number(v?.feedInTodayKwh)} kWh\n\n")
+        }
+        val fresh = repo.liveCheck()
+        _ui.update { it.copy(liveCheckBusy = false, liveCheck = widget + fresh) }
     }
 
     fun syncNow() = viewModelScope.launch {
