@@ -101,6 +101,19 @@ object RealtimeParser {
         }
     }
 
+    /** Minutendaten von PV und Haus → Messzeitpunkte, um das Alter der Live-Werte zu bestimmen. */
+    fun parsePowerFrames(resultData: JsonObject, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): List<de.isolarwidget.logic.CloudTime.Frame> {
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
+        return resultData.filterKeys { it != "point_dict" }.values.flatMap { series ->
+            (series as? JsonArray).orEmpty().mapNotNull { el ->
+                val f = el as? JsonObject ?: return@mapNotNull null
+                val ms = runCatching { java.time.LocalDateTime.parse(f.str("time_stamp"), fmt).atZone(zone).toInstant().toEpochMilli() }.getOrNull()
+                    ?: return@mapNotNull null
+                de.isolarwidget.logic.CloudTime.Frame(ms, f.num("p$CURVE_PV"), f.num("p$CURVE_LOAD"))
+            }
+        }
+    }
+
     /** Alle Punkte, die angefragt werden. */
     val ALL_POINTS: List<String> = (PV_POWER + BATTERY_SOC + GRID_POWER + DAILY_YIELD + LOAD_POWER +
         CONSUMPTION_TODAY + GRID_BUY_TODAY + FEED_IN_TODAY + BATT_CHARGE_TODAY + BATT_DISCHARGE_TODAY).distinct()

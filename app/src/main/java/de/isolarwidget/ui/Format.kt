@@ -24,6 +24,19 @@ object Format {
         else -> "0 W"
     }
 
+    /**
+     * Woher und von wann die gezeigten Werte sind: „Live 12:49“ (direkt vom Modul im Heimnetz), „Werte von 12:45“ (Messzeit
+     * aus iSolarCloud) oder „Stand 12:49“ (nur die Abrufzeit bekannt).
+     */
+    fun stand(s: de.isolarwidget.data.cache.PvSnapshot): String {
+        val v = s.values
+        return when {
+            v?.fromHome == true -> "Live ${time(v.measuredAtMs ?: s.lastUpdatedEpochMs)}"
+            v?.measuredAtMs != null -> "Werte von ${time(v.measuredAtMs)}"
+            else -> "Stand ${time(s.lastUpdatedEpochMs)}"
+        }
+    }
+
     /** Zahl ohne Einheit, z. B. "5,43". */
     fun number(k: Double?): String = k?.let { String.format(Locale.GERMANY, "%.2f", it) } ?: "–"
 

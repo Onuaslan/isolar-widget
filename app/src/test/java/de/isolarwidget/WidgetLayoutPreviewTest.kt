@@ -138,6 +138,10 @@ class WidgetLayoutPreviewTest {
 
     @Test fun honorSmall() = honor { render("widget_small_honor.png", SmallWidget(), DpSize(110.dp, 172.dp), DpSize(150.dp, 180.dp), honorSnap) }
     @Test fun honorTallGood() = honor { render("widget_wide_4x3_honor_gut.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(310.dp, 255.dp), honorSnap, o = outlook(SunLevel.GUT)) }
+    private fun from(home: Boolean) = honorSnap.copy(values = honorSnap.values!!.copy(fromHome = home, measuredAtMs = System.currentTimeMillis() - 4 * 60_000L))
+    @Test fun honorTallHome() = honor { render("widget_wide_4x3_honor_heimnetz.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(310.dp, 255.dp), from(true), o = outlook(SunLevel.GUT)) }
+    @Test fun honorTallCloud() = honor { render("widget_wide_4x3_honor_cloud.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(310.dp, 255.dp), from(false), o = outlook(SunLevel.GUT)) }
+    @Test fun honorSmallCloud() = honor { render("widget_small_honor_cloud.png", SmallWidget(), DpSize(110.dp, 172.dp), DpSize(150.dp, 180.dp), from(false)) }
     @Test fun honorTallLow() = honor { render("widget_wide_4x3_honor_wenig.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(310.dp, 255.dp), honorSnap, o = outlook(SunLevel.WENIG)) }
     @Test fun honorTallNone() = honor { render("widget_wide_4x3_honor_ohne.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(310.dp, 255.dp), honorSnap) }
 }

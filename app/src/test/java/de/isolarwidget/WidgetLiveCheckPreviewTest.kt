@@ -81,4 +81,20 @@ class WidgetLiveCheckPreviewTest {
             LiveCheckEntry(false) {}
         }
     }
+
+    // Heimnetz-Modus
+    private fun p(n: String, v: String, u: String = "kW") = de.isolarwidget.logic.HomePoint(n, v, u)
+    private val home = with(de.isolarwidget.logic.HomeReading) {
+        of(at, listOf(p(PV, "2.800"), p(LOAD, "0.600"), p(FEED, "1.900"), p(BUY, "0.000"), p(CHARGE, "0.300"), p(DISCHARGE, "0.000"), p(SOC, "78.0", "%")))
+    }
+    private val access = de.isolarwidget.data.home.HomeAccess("192.168.178.85", "user", "beispiel", "x", true)
+    @Test fun homeCard() = render("app_heimnetz_karte.png", ThemeMode.DUNKEL) {
+        Column(Modifier.padding(18.dp)) { de.isolarwidget.ui.HomeModeCard(access, {}, {}, {}) }
+    }
+    @Test fun homeTest() = render("app_heimnetz_test.png", ThemeMode.DUNKEL) {
+        de.isolarwidget.ui.HomeTestScreen(de.isolarwidget.ui.HomeTestResult(home, "SH10RT", null), false, false, {}, {}, {})
+    }
+    @Test fun homeTestError() = render("app_heimnetz_fehler.png", ThemeMode.HELL) {
+        de.isolarwidget.ui.HomeTestScreen(de.isolarwidget.ui.HomeTestResult(null, "", de.isolarwidget.data.home.HomeException.Unreachable().message), false, false, {}, {}, {})
+    }
 }

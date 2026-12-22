@@ -1,7 +1,10 @@
 package de.isolarwidget.data
 
+import de.isolarwidget.data.home.HomeSource
+import de.isolarwidget.logic.CloudTime
 import de.isolarwidget.logic.CounterRate
 import de.isolarwidget.logic.GridBalance
+import de.isolarwidget.logic.HomeReading
 import de.isolarwidget.logic.LiveCompare
 import de.isolarwidget.logic.LiveFresh
 import de.isolarwidget.logic.RawPoint
@@ -102,12 +105,66 @@ class PvRepository private constructor(context: Context) {
     @Volatile var lastSource: String = "noch kein Abruf"
         private set
 
-    /** Holt Werte und schreibt den Cache. Wirft nie; Fehler landen als STALE/ERROR im Cache. */
+    /** Heimnetz-Modus: Messwerte direkt vom Modul am Wechselrichter. */
+    val home = HomeSource(context, store)
+
+    @Volatile private var lastCloudAttemptMs = 0L
+
+    /** true, wenn der letzte [sync] auch iSolarCloud gefragt hat (false = nur das Modul im Heimnetz). */
+    @Volatile var lastSyncUsedCloud = true
+        private set
+
+    /**
+     * Holt Werte und schreibt den Cache. Wirft nie; Fehler landen als STALE/ERROR im Cache.
+     * Zu Hause kommen die Leistungen direkt vom Modul; iSolarCloud wird dann nur etwa alle 5 min für Tageswerte und Kurve gefragt.
+     */
     suspend fun sync(): Result<PvValues> {
+        val cloudDue = System.currentTimeMillis() - lastCloudAttemptMs >= CLOUD_EVERY_MS
+        val early = if (cloudDue) null else home.readOrNull()
+        if (early != null) {
+            lastSyncUsedCloud = false
+            return Result.success(saveHome(early, cache.current().values, null))
+        }
+        lastSyncUsedCloud = true
+        lastCloudAttemptMs = System.currentTimeMillis()
+        val cloud = cloudValues()
         val plantId = store.plantId
-        val result = if (plantId == null) {
-            Result.failure(IllegalStateException("Keine Anlage ausgewählt"))
-        } else runCatching {
+        val curve = if (cloud.isSuccess && plantId != null) loadCurve(plantId, cache.current().curve) else null
+        // Erst nach der Cloud messen, damit die Live-Werte beim Zeichnen möglichst frisch sind
+        val live = if (cloudDue && plantId != null) home.readOrNull() else null
+        if (live != null) return Result.success(saveHome(live, cloud.getOrNull() ?: cache.current().values, curve))
+        cloud.onSuccess { cache.saveSuccess(it, curve) }
+            .onFailure { cache.saveFailure(describe(it)) }
+        return cloud
+    }
+
+    private suspend fun saveHome(r: HomeReading, base: PvValues?, curve: DayCurve?): PvValues {
+        val v = r.mergeInto(base)
+        cache.saveSuccess(v, curve, r.atMs)
+        lastSource = "Heimnetz, direkt vom Modul am Wechselrichter"
+        pollLog.add(r.atMs, PollLog.line(v.pvPowerW, v.loadPowerW, v.batteryPowerW, v.gridPowerW, true, "Heimnetz"))
+        return v
+    }
+
+    /** Von wann die Cloud-Werte sind: Vergleich mit der 5-Minuten-Reihe. Fehler sind egal, dann bleibt es bei der Abrufzeit. */
+    private suspend fun measuredAt(api: IsolarApi, bearer: String, plantId: String, v: PvValues): Long? = runCatching {
+        val now = java.time.LocalDateTime.now()
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
+        val data = api.minuteData(store.credentials.secretKey, bearer, body {
+            putJsonArray("ps_id_list") { add(JsonPrimitive(plantId)) }
+            put("points", "p${RealtimeParser.CURVE_PV},p${RealtimeParser.CURVE_LOAD}")
+            put("start_time_stamp", maxOf(now.minusMinutes(30), now.toLocalDate().atStartOfDay()).format(fmt))
+            put("end_time_stamp", now.format(fmt))
+            put("minute_interval", "5")
+            put("is_get_point_dict", "0")
+        }).unwrap().resultData()
+        CloudTime.measuredAt(v.pvPowerW, v.loadPowerW, RealtimeParser.parsePowerFrames(data), System.currentTimeMillis())
+    }.onFailure { if (it is AuthException || it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
+
+    private suspend fun cloudValues(): Result<PvValues> {
+        val plantId = store.plantId
+        if (plantId == null) return Result.failure(IllegalStateException("Keine Anlage ausgewählt"))
+        return runCatching {
             authed { api, bearer ->
                 val data = api.realtimeData(store.credentials.secretKey, bearer, body {
                     putJsonArray("ps_id_list") { add(JsonPrimitive(plantId)) }
@@ -135,13 +192,10 @@ class PvRepository private constructor(context: Context) {
                     "$devRaw · Anlage${RealtimeParser.timeText(RealtimeParser.deviceMap(data)).ifEmpty { " ohne Zeitangabe" }}"))
                 values.copy(gridPowerW = measured ?: calculated, batteryPowerW = batt, batteryMeasured = batt != null,
                     gridCalculated = calculated != null,
-                    gridBasis = calculated?.let { LiveCompare.balanceText(values.pvPowerW!!, values.loadPowerW!!, batt, it) })
+                    gridBasis = calculated?.let { LiveCompare.balanceText(values.pvPowerW!!, values.loadPowerW!!, batt, it) },
+                    measuredAtMs = measuredAt(api, bearer, plantId, values))
             }
         }
-        val curve = if (result.isSuccess && plantId != null) loadCurve(plantId, cache.current().curve) else null
-        result.onSuccess { cache.saveSuccess(it, curve) }
-            .onFailure { cache.saveFailure(describe(it)) }
-        return result
     }
 
     // ---------- Tageskurve ----------
@@ -514,6 +568,9 @@ class PvRepository private constructor(context: Context) {
     }
 
     companion object {
+        /** Etwas unter 5 min, damit der 5-Minuten-Takt nie eine Runde auslässt. */
+        private const val CLOUD_EVERY_MS = 4 * 60_000L + 30_000L
+
         @Volatile private var instance: PvRepository? = null
         fun get(context: Context): PvRepository =
             instance ?: synchronized(this) {

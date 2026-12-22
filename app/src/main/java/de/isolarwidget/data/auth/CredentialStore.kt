@@ -6,6 +6,7 @@ import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import de.isolarwidget.data.api.Region
+import de.isolarwidget.data.home.HomeAccess
 
 /** App-Zugangsdaten und Tokens, verschlüsselt über Android Keystore. */
 data class AppCredentials(
@@ -85,6 +86,26 @@ class CredentialStore(context: Context) {
         get() = prefs.getBoolean(K_INVERT_GRID, false)
         set(v) = prefs.edit { putBoolean(K_INVERT_GRID, v) }
 
+    /** Heimnetz-Modus: Adresse, Benutzer und Passwort des Moduls. */
+    var home: HomeAccess
+        get() = HomeAccess(
+            host = prefs.getString(K_HOME_HOST, "").orEmpty(),
+            user = prefs.getString(K_HOME_USER, "user").orEmpty(),
+            password = prefs.getString(K_HOME_PASS, "").orEmpty(),
+            pin = prefs.getString(K_HOME_PIN, null),
+            enabled = prefs.getBoolean(K_HOME_ON, false),
+        )
+        set(v) = prefs.edit {
+            putString(K_HOME_HOST, v.host); putString(K_HOME_USER, v.user); putString(K_HOME_PASS, v.password)
+            if (v.pin == null) remove(K_HOME_PIN) else putString(K_HOME_PIN, v.pin)
+            putBoolean(K_HOME_ON, v.enabled && v.pin != null)
+        }
+
+    /** Abgelehnte Anmeldungen am Modul in Folge. */
+    var homeLoginFails: Int
+        get() = prefs.getInt(K_HOME_FAILS, 0)
+        set(v) { if (v != homeLoginFails) prefs.edit { putInt(K_HOME_FAILS, v) } }
+
     private companion object {
         /** Entfernt alle Leer- und unsichtbaren Zeichen, die beim Kopieren aus Portal/Chat mitkommen. */
         fun clean(s: String) = s.filterNot { it.isWhitespace() || it.isISOControl() || it in "\u200B\u200C\u200D\uFEFF\u00A0" }
@@ -102,5 +123,11 @@ class CredentialStore(context: Context) {
         const val K_INVERT_GRID = "invert_grid"
         const val K_DEVICE_KEY = "device_ps_key"
         const val K_DEVICE_TYPE = "device_type"
+        const val K_HOME_HOST = "home_host"
+        const val K_HOME_USER = "home_user"
+        const val K_HOME_PASS = "home_password"
+        const val K_HOME_PIN = "home_pin"
+        const val K_HOME_ON = "home_enabled"
+        const val K_HOME_FAILS = "home_login_fails"
     }
 }

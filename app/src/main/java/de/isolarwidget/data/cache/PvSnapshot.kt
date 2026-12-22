@@ -25,6 +25,10 @@ data class PvValues(
     val gridCalculated: Boolean = false,
     /** Rechnung hinter einem berechneten Netzwert (Klartext für die Live-Prüfung). */
     val gridBasis: String? = null,
+    /** true = Leistungen direkt vom Modul im Heimnetz, false = aus iSolarCloud. */
+    val fromHome: Boolean = false,
+    /** Wann wirklich gemessen wurde; null = iSolarCloud verrät es nicht (dann gilt nur die Abrufzeit). */
+    val measuredAtMs: Long? = null,
 )
 
 /**

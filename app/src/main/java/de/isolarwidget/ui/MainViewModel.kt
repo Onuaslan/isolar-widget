@@ -9,6 +9,10 @@ import de.isolarwidget.data.PvRepository
 import de.isolarwidget.data.api.Region
 import de.isolarwidget.data.auth.AppCredentials
 import de.isolarwidget.data.cache.PvSnapshot
+import de.isolarwidget.data.home.HomeAccess
+import de.isolarwidget.data.home.HomeException
+import de.isolarwidget.logic.HomeReading
+import de.isolarwidget.worker.SyncRunner
 import de.isolarwidget.live.LiveService
 import de.isolarwidget.live.Notifier
 import de.isolarwidget.logic.DayEnergy
@@ -28,11 +32,6 @@ import kotlinx.coroutines.flow.map
 import de.isolarwidget.data.forecast.ForecastRepository
 import de.isolarwidget.data.forecast.PhoneLocation
 import de.isolarwidget.data.forecast.SunOutlook
-import de.isolarwidget.link.HeatPumpLink
-import de.isolarwidget.logic.WpAnswer
-import de.isolarwidget.logic.WpOutcome
-import de.isolarwidget.logic.WpTestRun
-import de.isolarwidget.logic.WpTestValues
 
 data class UiState(
     val region: Region,
@@ -51,8 +50,10 @@ data class UiState(
     /** Live-Prüfung noch nie geöffnet: Einstieg mit „NEU“ hervorheben. */
     val liveCheckNew: Boolean = false,
     val liveCheckBusy: Boolean = false,
-    /** Livetest für WP Control, neueste zuerst; nur solange die App läuft. */
-    val wpTests: List<WpTestRun> = emptyList(),
+    /** Heimnetz-Modus: Eingaben (Passwort nur im Speicher und verschlüsselt auf dem Handy) und letzter Verbindungstest. */
+    val home: HomeAccess = HomeAccess(),
+    val homeTest: HomeTestResult? = null,
+    val homeTestBusy: Boolean = false,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -129,17 +130,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val c = repo.store.credentials
         return UiState(c.region, c.appKey, c.secretKey, c.appId, repo.isLoggedIn, emptyList(),
             repo.store.plantName, repo.store.invertGridSign,
+            home = repo.store.home,
             liveCheckNew = !getApplication<Application>().getSharedPreferences("ui_hints", android.content.Context.MODE_PRIVATE).getBoolean("live_check_seen", false))
     }
 
-    /** Testwerte an WP Control senden und auf die Antwort warten. Ändert weder Cache noch Einstellungen. */
-    fun sendWpTest(values: WpTestValues, dryRun: Boolean) = viewModelScope.launch {
-        if (_ui.value.wpTests.firstOrNull()?.let { it.answers == null } == true) return@launch
-        val run = WpTestRun(System.currentTimeMillis(), values, dryRun)
-        _ui.update { it.copy(wpTests = (listOf(run) + it.wpTests).take(10)) }
-        val answers = runCatching { HeatPumpLink.test(getApplication(), values.toPvValues(), dryRun) }
-            .getOrElse { listOf(WpAnswer(WpOutcome.ERROR, it.message ?: it.javaClass.simpleName)) }
-        _ui.update { s -> s.copy(wpTests = s.wpTests.map { if (it === run) it.copy(answers = answers) else it }) }
+    /** Andere Zugangsdaten → der alte Verbindungstest gilt nicht mehr. */
+    fun editHome(a: HomeAccess) = _ui.update { it.copy(home = a.copy(pin = null, enabled = false)) }
+
+    /** Fragt das Modul einmal ab und zeigt das Ergebnis; Widget und Cache bleiben unverändert. */
+    fun testHome() = viewModelScope.launch {
+        if (_ui.value.homeTestBusy) return@launch
+        val a = _ui.value.home
+        val host = HomeReading.privateHost(a.host)
+        if (host == null) {
+            _ui.update { it.copy(homeTest = HomeTestResult(null, "", "Das ist keine Adresse aus dem Heimnetz. Sie sieht so aus: 192.168.178.85")) }
+            return@launch
+        }
+        _ui.update { it.copy(homeTestBusy = true, homeTest = null) }
+        val access = a.copy(host = host, user = a.user.trim())
+        val result = try {
+            val r = SyncRunner.exclusive { repo.home.test(access) }
+            HomeTestResult(r.reading, r.device, null)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            HomeTestResult(null, "", if (e is HomeException) e.message else "Unerwarteter Fehler: ${e.javaClass.simpleName}")
+        }
+        // Nach einem Fehler bleiben die Eingaben stehen, gespeicherte gültige Daten werden nicht überschrieben
+        _ui.update { it.copy(homeTestBusy = false, homeTest = result, home = if (result.error == null) repo.store.home else it.home) }
+    }
+
+    fun setHomeEnabled(on: Boolean) {
+        val saved = repo.store.home
+        if (on && saved.pin == null) return
+        repo.store.home = saved.copy(enabled = on)
+        _ui.update { it.copy(home = repo.store.home) }
+        syncNow()
     }
 
     fun edit(transform: (UiState) -> UiState) = _ui.update(transform)
@@ -238,12 +264,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             append("== Widget zeigt (Stand ${at(snap.lastUpdatedEpochMs)}) ==\n")
             append("Ampel: ${Format.ampel(amp)}\n")
             append("Netz: ${w(v?.gridPowerW)} (+ Bezug / − Einspeisung)\n")
-            append("Netzwert-Quelle: ${if (v?.gridCalculated == true) "berechnet, ${v.gridBasis}" else if (v?.gridPowerW != null) "Live-Wert" else "keine"}")
+            append("Netzwert-Quelle: ${if (v?.gridCalculated == true) "berechnet, ${v.gridBasis}" else if (v?.fromHome == true) "Heimnetz, direkt vom Modul" else if (v?.gridPowerW != null) "Live-Wert" else "keine"}")
             append(" · letzter Abruf: ${repo.lastSource}\n")
             append("Akku: ${de.isolarwidget.logic.LiveCompare.batteryText(v?.batteryPowerW)}\n")
             append("PV: ${w(v?.pvPowerW)}   Haus: ${w(v?.loadPowerW)}   Akku-Stand: ${v?.batterySocPct?.let { "${Math.round(it)} %" } ?: "–"}\n")
             append("Heute: Bezug ${Format.number(v?.gridBuyTodayKwh)} kWh, Einspeisung ${Format.number(v?.feedInTodayKwh)} kWh\n")
             v?.gridBasis?.let { append("Rechnung: $it\n") }
+            append("Messzeit: ${v?.measuredAtMs?.let { at(it) } ?: "unbekannt"}\n")
+            if (repo.store.home.enabled) repo.home.lastError?.let { append("Heimnetz zuletzt: $it\n") }
             append("\n")
             append("== Letzte Abrufe (neueste zuerst) ==\n")
             append(repo.pollLog.entries().joinToString("\n").ifEmpty { "noch keine" }).append("\n\n")

@@ -152,7 +152,6 @@ class MainActivity : ComponentActivity() {
             }
         }
         var showLiveCheck by rememberSaveable { mutableStateOf(false) }
-        var showWpTest by rememberSaveable { mutableStateOf(false) }
         val homeScroll = rememberScrollState()
         if (showLiveCheck) {
             // Nach Neustart des Prozesses ist die Ansicht noch offen, das Ergebnis aber weg
@@ -160,8 +159,12 @@ class MainActivity : ComponentActivity() {
             LiveCheckScreen(ui.liveCheck, ui.liveCheckBusy, onRefresh = { vm.runLiveCheck() }, onBack = { showLiveCheck = false })
             return
         }
-        if (showWpTest) {
-            WpTestScreen(ui.wpTests, linkOn = cfg.heatPumpLink, onSend = { v, dry -> vm.sendWpTest(v, dry) }, onBack = { showWpTest = false })
+        var showHomeTest by rememberSaveable { mutableStateOf(false) }
+        if (showHomeTest) {
+            HomeTestScreen(
+                ui.homeTest, ui.homeTestBusy, ui.home.enabled,
+                onEnable = { vm.setHomeEnabled(true) }, onRetry = { vm.testHome() }, onBack = { showHomeTest = false },
+            )
             return
         }
         val liveCheckEntry: @Composable () -> Unit = {
@@ -232,8 +235,9 @@ class MainActivity : ComponentActivity() {
                                 if (Build.VERSION.SDK_INT >= 33 && !Notifier.canPost(this@MainActivity)) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                             }
                             LiveCard(cfg, { t -> askPermission(); update(t) }, ::openAppSettings)
+                            HomeModeCard(ui.home, vm::editHome, vm::setHomeEnabled) { vm.testHome(); showHomeTest = true }
                             NotificationsCard(cfg) { t -> askPermission(); update(t) }
-                            WpControlCard(cfg, remember { de.isolarwidget.link.HeatPumpLink.isInstalled(this@MainActivity) }, update, onTest = { showWpTest = true })
+                            WpControlCard(cfg, remember { de.isolarwidget.link.HeatPumpLink.isInstalled(this@MainActivity) }, update)
                             ForecastSettingsCard(cfg, update, usePhoneLocation, locationMessage)
                             PricesCard(cfg, update)
                             AppearanceCard(cfg, update)
@@ -323,7 +327,7 @@ class MainActivity : ComponentActivity() {
                     SelectionContainer { Text(d, fontSize = 12.sp) }
                 }
                 Text(
-                    "Datenschutz: Zugangsdaten bleiben verschlüsselt auf diesem Gerät. Die App spricht nur mit iSolarCloud.",
+                    "Datenschutz: Zugangsdaten bleiben verschlüsselt auf diesem Gerät. Die App spricht nur mit iSolarCloud und, falls eingeschaltet, im Heimnetz mit deinem Wechselrichter-Modul.",
                     color = Pv.Sub, fontSize = 12.sp,
                 )
             }

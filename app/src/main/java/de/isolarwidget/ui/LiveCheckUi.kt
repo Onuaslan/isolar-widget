@@ -120,7 +120,7 @@ private fun CompareCard(widget: PvSnapshot, f: LiveFresh) = PvCard {
     CardTitle("Was ist anders?")
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Spacer(Modifier.weight(LABEL))
-        Text("Widget\nStand ${Format.time(widget.lastUpdatedEpochMs)}", Modifier.weight(VALUE), color = Pv.Sub, fontSize = 12.sp, lineHeight = 16.sp)
+        Text("Widget\n${Format.stand(widget)}", Modifier.weight(VALUE), color = Pv.Sub, fontSize = 12.sp, lineHeight = 16.sp)
         Text("iSolarCloud\njetzt ${Format.time(f.atMs)}", Modifier.weight(VALUE), color = Pv.Sub, fontSize = 12.sp, lineHeight = 16.sp)
         Spacer(Modifier.width(22.dp))
     }

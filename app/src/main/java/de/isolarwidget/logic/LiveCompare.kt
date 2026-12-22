@@ -108,6 +108,8 @@ object LiveCompare {
             "iSolarCloud hat beim letzten Abruf keinen Live-Netzwert geliefert, und für die Berechnung fehlte PV, Haus oder Akku.",
         )
         val title = "Woher kommen die ${Format.power(abs(w))}?"
+        if (v.fromHome) return LiveReason(title, "Direkt vom Wechselrichter im Heimnetz gemessen um ${Format.time(v.measuredAtMs ?: updatedMs)}. " +
+            "iSolarCloud hinkt einige Minuten hinterher, Unterschiede sind hier deshalb normal.")
         if (!v.gridCalculated) return LiveReason(title, "Live-Wert von iSolarCloud, abgerufen um ${Format.time(updatedMs)}.")
         return LiveReason(title, "Berechnet aus den Live-Werten von ${Format.time(updatedMs)}, weil iSolarCloud keinen Netzwert liefert:", v.gridBasis)
     }

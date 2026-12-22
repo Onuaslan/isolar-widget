@@ -67,7 +67,7 @@ object Notifier {
             .setColor(ACCENT)
             .setContentTitle(title)
             .setContentText(ampelText(amp))
-            .setSubText("Stand ${Format.time(s.lastUpdatedEpochMs)}")
+            .setSubText(Format.stand(s))
             .setShowWhen(false)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

@@ -47,7 +47,7 @@ import java.util.Locale
 private val DATE = DateTimeFormatter.ofPattern("dd.MM.yyyy")
 
 @Composable
-private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit, divider: Boolean = true, sub: String? = null) {
+internal fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit, divider: Boolean = true, sub: String? = null) {
     if (divider) HorizontalDivider(color = Pv.CardBorder)
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
@@ -114,7 +114,7 @@ fun NotificationsCard(cfg: Settings, update: ((Settings) -> Settings) -> Unit) {
 // ---------------- WP Control ----------------
 
 @Composable
-fun WpControlCard(cfg: Settings, installed: Boolean, update: ((Settings) -> Settings) -> Unit, onTest: () -> Unit = {}) {
+fun WpControlCard(cfg: Settings, installed: Boolean, update: ((Settings) -> Settings) -> Unit) {
     PvCard {
         CardTitle("WP Control (Wärmepumpe)")
         Spacer8()
@@ -131,18 +131,6 @@ fun WpControlCard(cfg: Settings, installed: Boolean, update: ((Settings) -> Sett
                 "stellst du in WP Control ein. Aus = PV Control schickt nichts mehr.",
             style = TextStyle(color = Pv.Sub, fontSize = 13.sp), modifier = Modifier.padding(top = 6.dp),
         )
-        val shape = RoundedCornerShape(16.dp)
-        Row(
-            Modifier.padding(top = 14.dp).fillMaxWidth().clip(shape).background(Pv.Tile).border(1.dp, Pv.CardBorder, shape)
-                .clickable(onClick = onTest).padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
-                Text("Livetest (Entwickler)", style = TextStyle(color = Pv.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold))
-                Text("Testwerte an WP Control senden", style = TextStyle(color = Pv.Sub, fontSize = 13.sp))
-            }
-            Text("›", style = TextStyle(color = Pv.Sub, fontSize = 24.sp))
-        }
     }
 }
 
