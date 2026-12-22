@@ -21,11 +21,9 @@ data class PvValues(
     val batteryDischargeTodayKwh: Double? = null,
     /** true = Batterieleistung aus Gerätedaten gemessen, false = nur aus PV/Netz/Haus zurückgerechnet. */
     val batteryMeasured: Boolean = true,
-    /** Wann sich die Tageszähler (Bezug/Einspeisung/Akku) zuletzt bewegt haben (ms); Basis für [de.isolarwidget.logic.CounterRate]. */
-    val countersAtMs: Long? = null,
-    /** true = Netzwert stammt aus den Tageszählern (mittlere Leistung), nicht aus einer Momentanmessung. */
-    val gridFromCounters: Boolean = false,
-    /** Zeitraum und Zählerzuwachs hinter einem Netzwert aus den Tageszählern (Klartext für die Live-Prüfung). */
+    /** true = Netzwert aus Haus − PV + Akku berechnet, weil iSolarCloud keinen Live-Wert liefert. */
+    val gridCalculated: Boolean = false,
+    /** Rechnung hinter einem berechneten Netzwert (Klartext für die Live-Prüfung). */
     val gridBasis: String? = null,
 )
 

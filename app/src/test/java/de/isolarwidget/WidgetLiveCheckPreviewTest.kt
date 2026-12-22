@@ -43,12 +43,12 @@ class WidgetLiveCheckPreviewTest {
     private val out = File("build/previews").apply { mkdirs() }
     private val at = System.currentTimeMillis()
     private val snap = PvSnapshot(
-        PvValues(751.0, 46.0, 58.0, 2.3, loadPowerW = 751.0, consumptionTodayKwh = 7.4, gridFromCounters = true,
-            gridBasis = "11:28 → 11:58: +29 Wh Bezug in 30 min"),
+        PvValues(807.0, 46.0, 567.0, 2.3, loadPowerW = 1374.0, consumptionTodayKwh = 7.4, gridCalculated = true,
+            gridBasis = "Haus 1,37 kW − PV 807 W + Akku 0 W = 567 W Bezug"),
         at - 5 * 60_000L, null, SyncStatus.OK, null, false,
     )
-    private val fresh = LiveFresh(at, 751.0, 751.0, 46.0, null, 0.0, true, listOf(
-        RawPoint("83033", "PV-Leistung", "751 W"), RawPoint("83106", "Hausverbrauch", "751 W"), RawPoint("83549", "Netzleistung", null),
+    private val fresh = LiveFresh(at, 807.0, 1374.0, 46.0, null, 0.0, true, listOf(
+        RawPoint("83033", "PV-Leistung", "807 W"), RawPoint("83106", "Hausverbrauch", "1.374 W"), RawPoint("83549", "Netzleistung", null),
         RawPoint("83102", "Netzbezug heute", "5.129 Wh"), RawPoint("83072", "Einspeisung heute", "0 Wh"),
     ))
 

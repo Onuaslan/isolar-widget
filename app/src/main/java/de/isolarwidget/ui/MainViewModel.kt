@@ -221,7 +221,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             append("== Widget zeigt (Stand ${at(snap.lastUpdatedEpochMs)}) ==\n")
             append("Ampel: ${Format.ampel(amp)}\n")
             append("Netz: ${w(v?.gridPowerW)} (+ Bezug / − Einspeisung)\n")
-            append("Netzwert-Quelle: ${if (v?.gridFromCounters == true) "Tageszähler-Mittel (kein Live-Wert)" else if (v?.gridPowerW != null) "Live-Wert" else "keine"}")
+            append("Netzwert-Quelle: ${if (v?.gridCalculated == true) "berechnet, ${v.gridBasis}" else if (v?.gridPowerW != null) "Live-Wert" else "keine"}")
             append(" · letzter Abruf: ${repo.lastSource}\n")
             append("Akku: ${w(v?.batteryPowerW)}${if (v?.batteryMeasured == false) " (nicht gemessen)" else ""}\n")
             append("PV: ${w(v?.pvPowerW)}   Haus: ${w(v?.loadPowerW)}   Akku-Stand: ${v?.batterySocPct?.let { "${Math.round(it)} %" } ?: "–"}\n")

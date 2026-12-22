@@ -1,6 +1,7 @@
 package de.isolarwidget.data
 
 import de.isolarwidget.logic.CounterRate
+import de.isolarwidget.logic.GridBalance
 import de.isolarwidget.logic.LiveCompare
 import de.isolarwidget.logic.LiveFresh
 import de.isolarwidget.logic.RawPoint
@@ -114,44 +115,21 @@ class PvRepository private constructor(context: Context) {
                 }).unwrap().resultData()
                 val values = RealtimeParser.parse(data, plantId, false)
                 val (devGrid, devBatt) = deviceData(api, bearer, plantId)
-                // Ersatz, wenn die Anlage keine Momentanleistung liefert: gemessene Tageszähler (Bezug/Einspeisung,
-                // Akku laden/entladen) seit dem letzten Abruf → mittlere Leistung. Keine Schätzung aus PV − Haus.
-                val prev = cache.current().values
-                val nowMs = System.currentTimeMillis()
-                val moved = CounterRate.moved(prev, values)
-                // Basis = letzter Zeitpunkt, an dem die Zähler neu waren (Cloud zählt oft nur alle 5 min weiter)
-                val countersAt = if (moved) nowMs else prev?.countersAtMs ?: nowMs
-                val rate = if (moved) CounterRate.from(prev, prev?.countersAtMs, values, nowMs) else CounterRate(null, null)
                 val measured = (values.gridPowerW ?: devGrid)?.let { if (store.invertGridSign) -it else it }
-                // Zähler noch nicht weitergezählt: letzten Zählerwert bis 20 min weiterverwenden
-                val carried = prev?.gridPowerW?.takeIf { prev.gridFromCounters && prev.countersAtMs?.let { nowMs - it <= 20 * 60_000L } == true }
-                // Sofort ab dem ersten Abruf: Zählerstände der letzten 40 min aus den Minutendaten der Cloud
-                val frameList = if (measured == null || devBatt == null) counterFrames(api, bearer, plantId) else emptyList()
-                val frames = CounterRate.fromFrames(frameList)
-                val grid = measured ?: frames.gridW ?: rate.gridW ?: carried
-                val fromCounters = measured == null && grid != null
-                val batt = devBatt ?: frames.batteryW ?: rate.batteryW ?: prev?.batteryPowerW?.takeIf { carried != null && prev.batteryMeasured }
-                // Nur zur Erklärung in der Live-Prüfung: aus welchem Zählerzuwachs der Netzwert stammt
-                val basis = when {
-                    !fromCounters -> null
-                    frames.gridW != null -> CounterRate.gridSpan(frameList)?.let { (a, b) ->
-                        LiveCompare.basisText(a.ms, b.ms, b.buy!! - a.buy!!, b.feed!! - a.feed!!)
-                    }
-                    rate.gridW != null -> LiveCompare.basisText(
-                        prev!!.countersAtMs!!, nowMs,
-                        values.gridBuyTodayKwh!! - prev.gridBuyTodayKwh!!, values.feedInTodayKwh!! - prev.feedInTodayKwh!!,
-                    )
-                    else -> prev?.gridBasis
-                }
+                val hasBattery = values.batterySocPct != null
+                // Akku nicht live geliefert: mittlere Leistung der letzten Minuten aus den Tageszählern
+                val batt = devBatt ?: if (hasBattery) CounterRate.fromFrames(counterFrames(api, bearer, plantId)).batteryW else null
+                // Kein Live-Netzwert: Haus − PV + Akku aus denselben Live-Werten
+                val calculated = if (measured == null) GridBalance.gridW(values.pvPowerW, values.loadPowerW, batt, hasBattery) else null
                 lastSource = when {
                     values.gridPowerW != null -> "Anlage (83549/83328)"
                     devGrid != null -> "Gerät typ ${store.deviceType} (13149/13121)"
-                    frames.gridW != null -> "Tageszähler 83102/83072 aus Minutendaten (Mittel der letzten Minuten)"
-                    fromCounters -> "Tageszähler 83102/83072 (Mittel seit letztem Abruf)"
+                    calculated != null -> "berechnet: Haus − PV + Akku" + if (devBatt == null && hasBattery) " (Akku aus Tageszählern)" else ""
                     else -> "keine Quelle lieferte Werte"
                 }
-                values.copy(gridPowerW = grid, batteryPowerW = batt, batteryMeasured = batt != null,
-                    countersAtMs = countersAt, gridFromCounters = fromCounters, gridBasis = basis)
+                values.copy(gridPowerW = measured ?: calculated, batteryPowerW = batt, batteryMeasured = batt != null,
+                    gridCalculated = calculated != null,
+                    gridBasis = calculated?.let { LiveCompare.balanceText(values.pvPowerW!!, values.loadPowerW!!, batt, it) })
             }
         }
         val curve = if (result.isSuccess && plantId != null) loadCurve(plantId, cache.current().curve) else null
@@ -376,8 +354,7 @@ class PvRepository private constructor(context: Context) {
 
     /**
      * Holt alles frisch von iSolarCloud und schreibt es als Text: Anlagen-Messpunkte mit Name/Einheit, alle Geräte mit
-     * ihren Live-Messpunkten, die Tageszähler der letzten 40 min (daraus rechnet die App den Netzwert, wenn kein
-     * Live-Wert kommt) und das Ergebnis dieser Rechnung. Speichert nichts, Widget bleibt unverändert.
+     * ihren Live-Messpunkten, die Tageszähler der letzten 40 min (zum Vergleich) und den Rechenweg zum Netzwert. Speichert nichts, Widget bleibt unverändert.
      */
     suspend fun liveCheck(): Result<Pair<LiveFresh, String>> {
         val plantId = store.plantId ?: return Result.failure(IllegalStateException("Keine Anlage ausgewählt"))
@@ -432,22 +409,24 @@ class PvRepository private constructor(context: Context) {
                 out.append("\n== Rechenweg der App (frisch) ==\n")
                 out.append("Netz live Anlage (83549/83328): ${w(values?.gridPowerW)}\n")
                 out.append("Netz live Gerät (13149 − 13121): ${w(devGrid)}\n")
-                out.append("Netz aus Tageszählern (Ø zwischen erstem und letztem Zählerstand): ${w(rate.gridW)}\n")
+                out.append("Nur zum Vergleich, Netz im Schnitt der letzten Minuten (Tageszähler): ${w(rate.gridW)}\n")
                 out.append("Akku live Gerät (13126 − 13150): ${w(devBatt)}\n")
                 out.append("Akku aus Tageszählern: ${w(rate.batteryW)}\n")
                 val pv = values?.pvPowerW; val load = values?.loadPowerW
                 out.append("PV live: ${w(pv)}   Haus live: ${w(load)}\n")
-                if (pv != null && load != null) out.append("Zum Vergleich PV − Haus: ${w(pv - load)} (+ = Überschuss, ohne Akku)\n")
+                val batt = devBatt ?: rate.batteryW
+                val calculated = GridBalance.gridW(pv, load, batt, values?.batterySocPct != null)
+                out.append("Netz berechnet (Haus − PV + Akku): ${w(calculated)}\n")
                 val used = values?.gridPowerW ?: devGrid
                 out.append("→ Die App nimmt: ").append(when {
-                    used != null -> "Live-Wert ${w(used)}"
-                    rate.gridW != null -> "Tageszähler-Mittel ${w(rate.gridW)} (kein Live-Wert vorhanden)"
+                    used != null -> "Live-Wert ${w(used)}" + if (store.invertGridSign) ", Vorzeichen umgekehrt" else ""
+                    calculated != null -> "berechnet ${w(calculated)} (kein Live-Wert vorhanden)"
                     else -> "nichts (Netzwert fehlt)"
-                }).append(if (store.invertGridSign) ", Vorzeichen umgekehrt" else "").append("\n")
+                }).append("\n")
                 val live = used?.let { if (store.invertGridSign) -it else it }
                 LiveFresh(
                     atMs = atMs, pvW = pv, loadW = load, socPct = values?.batterySocPct, gridW = live,
-                    batteryW = devBatt ?: rate.batteryW, batteryLive = devBatt != null, points = mainPoints(data),
+                    batteryW = batt, batteryLive = devBatt != null, points = mainPoints(data),
                 ) to out.toString()
             }
         }.recoverCatching { if (it is kotlinx.coroutines.CancellationException) throw it else throw IllegalStateException(describe(it)) }

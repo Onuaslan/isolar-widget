@@ -138,7 +138,7 @@ private fun CompareRow(r: LiveRow) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(r.label, Modifier.weight(LABEL), color = Pv.Text, fontSize = 15.sp)
             Text(r.widget, Modifier.weight(VALUE), color = if (bad) Pv.Salmon else Pv.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            val missing = r.cloud == "kein Live-Wert"
+            val missing = r.cloud == LiveCompare.NO_LIVE
             Text(
                 r.cloud, Modifier.weight(VALUE), color = if (missing) Pv.Sub else Pv.Text,
                 fontSize = if (missing) 13.sp else 15.sp, fontWeight = if (missing) FontWeight.Normal else FontWeight.Bold,

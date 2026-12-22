@@ -32,8 +32,8 @@ class PvCache(context: Context) {
         it.putOrRemove(LOAD, values.loadPowerW)
         it.putOrRemove(BATT_POWER, values.batteryPowerW)
         it[BATT_MEASURED] = values.batteryMeasured
-        if (values.countersAtMs == null) it.remove(COUNTERS_AT) else it[COUNTERS_AT] = values.countersAtMs
-        it[GRID_FROM_COUNTERS] = values.gridFromCounters
+        it[GRID_CALCULATED] = values.gridCalculated
+        it.remove(GRID_FROM_COUNTERS)
         if (values.gridBasis == null) it.remove(GRID_BASIS) else it[GRID_BASIS] = values.gridBasis
         it.putOrRemove(CONSUMPTION, values.consumptionTodayKwh)
         it.putOrRemove(BUY, values.gridBuyTodayKwh)
@@ -69,10 +69,12 @@ class PvCache(context: Context) {
 
     private fun Preferences.toSnapshot() = PvSnapshot(
         values = if (this[HAS_VALUES] == true) PvValues(
-            pvPowerW = this[PV], batterySocPct = this[SOC], gridPowerW = this[GRID], dailyYieldKwh = this[YIELD],
+            pvPowerW = this[PV], batterySocPct = this[SOC], 
+            // Stand von Version ≤ 67: 40-Minuten-Mittel, kein aktueller Netzwert → bis zum nächsten Abruf nicht mehr zeigen
+            gridPowerW = this[GRID].takeIf { this[GRID_FROM_COUNTERS] != true }, dailyYieldKwh = this[YIELD],
             loadPowerW = this[LOAD], batteryPowerW = this[BATT_POWER], batteryMeasured = this[BATT_MEASURED] ?: true, consumptionTodayKwh = this[CONSUMPTION], gridBuyTodayKwh = this[BUY],
             feedInTodayKwh = this[FEED], batteryChargeTodayKwh = this[CHARGE], batteryDischargeTodayKwh = this[DISCHARGE],
-            countersAtMs = this[COUNTERS_AT], gridFromCounters = this[GRID_FROM_COUNTERS] == true, gridBasis = this[GRID_BASIS],
+            gridCalculated = this[GRID_CALCULATED] == true, gridBasis = this[GRID_BASIS],
         ) else null,
         lastUpdatedEpochMs = this[UPDATED],
         lastAttemptEpochMs = this[ATTEMPT],
@@ -95,7 +97,7 @@ class PvCache(context: Context) {
         private val FEED = doublePreferencesKey("feed_in_today_kwh")
         private val CHARGE = doublePreferencesKey("battery_charge_today_kwh")
         private val DISCHARGE = doublePreferencesKey("battery_discharge_today_kwh")
-        private val COUNTERS_AT = longPreferencesKey("counters_at_ms")
+        private val GRID_CALCULATED = booleanPreferencesKey("grid_calculated")
         private val GRID_FROM_COUNTERS = booleanPreferencesKey("grid_from_counters")
         private val GRID_BASIS = stringPreferencesKey("grid_basis")
         private val CURVE = stringPreferencesKey("day_curve")
