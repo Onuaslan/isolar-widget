@@ -304,6 +304,20 @@ class MainActivity : ComponentActivity() {
                     TextButton(onClick = { clipboard.setText(AnnotatedString(d)) }) { Text("Diagnose kopieren") }
                     SelectionContainer { Text(d, fontSize = 12.sp) }
                 }
+                // Live-Prüfung: Widget-Stand neben den frischen Rohwerten von iSolarCloud (nur lesen)
+                val liveClipboard = LocalClipboardManager.current
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = { vm.runLiveCheck() }, enabled = !ui.liveCheckBusy) {
+                        Text(if (ui.liveCheck == null) "Live-Prüfung" else "Neu abrufen")
+                    }
+                    ui.liveCheck?.let { t ->
+                        TextButton(onClick = { liveClipboard.setText(AnnotatedString(t)) }) { Text("Kopieren") }
+                    }
+                }
+                if (ui.liveCheckBusy) Text("Rufe Live-Daten ab …", color = Pv.Sub, fontSize = 12.sp)
+                ui.liveCheck?.let { t ->
+                    SelectionContainer { Text(t, fontSize = 11.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) }
+                }
                 Text(
                     "Datenschutz: Zugangsdaten bleiben verschlüsselt auf diesem Gerät. Die App spricht nur mit iSolarCloud.",
                     color = Pv.Sub, fontSize = 12.sp,
