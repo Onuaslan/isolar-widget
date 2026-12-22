@@ -107,6 +107,7 @@ fun LiveCheckScreen(result: LiveCheckResult?, busy: Boolean, onRefresh: () -> Un
                 SoftButton("Neu abrufen", Modifier.weight(1f)) { if (!busy) onRefresh() }
                 SoftButton("Kopieren", Modifier.weight(1f)) { clipboard.setText(AnnotatedString(result.text)) }
             }
+            Text("PV Control Version ${Format.appVersion}", color = Pv.Sub, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
         }
     }
 }

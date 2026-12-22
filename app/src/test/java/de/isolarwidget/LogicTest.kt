@@ -115,7 +115,7 @@ class LogicTest {
     }
 
     private fun fresh(pv: Double?, load: Double?, grid: Double? = null, batt: Double? = 0.0) =
-        de.isolarwidget.logic.LiveFresh(now, pv, load, 50.0, grid, batt, batteryLive = true)
+        de.isolarwidget.logic.LiveFresh(now, pv, load, 50.0, grid, batt)
 
     private fun gridRow(v: de.isolarwidget.data.cache.PvValues, f: de.isolarwidget.logic.LiveFresh) =
         de.isolarwidget.logic.LiveCompare.rows(v, f).last()
@@ -124,7 +124,7 @@ class LogicTest {
     @Test fun liveCheckMarksWrongGridValue() {
         val v = vals(751.0, 751.0, grid = 58.0)
         val rows = de.isolarwidget.logic.LiveCompare.rows(v, fresh(751.0, 751.0))
-        assertEquals(listOf("GLEICH", "GLEICH", "GLEICH", "ANDERS"), rows.map { it.status.name })
+        assertEquals(listOf("GLEICH", "GLEICH", "GLEICH", "UNKLAR", "ANDERS"), rows.map { it.status.name })
         assertEquals("58 W Bezug" to "0 W", rows.last().widget to rows.last().cloud)
         assertTrue(rows.last().note!!.contains("Haus 751 W − PV 751 W + Akku 0 W = 0 W"))
         assertEquals("ANDERS", gridRow(v, fresh(751.0, 751.0, grid = 0.0)).status.name)
@@ -138,6 +138,27 @@ class LogicTest {
         val unknown = gridRow(vals(0.0, 500.0, grid = 0.0), fresh(0.0, 500.0, batt = null))
         assertEquals("UNKLAR" to "kein Live-Wert", unknown.status.name to unknown.cloud)
         assertEquals("UNKLAR", gridRow(vals(0.0, 500.0), fresh(0.0, 500.0)).status.name)
+    }
+
+    /** Onurs Fall (22.12.2026, 13:39): PV 675 W, Haus 282 W, Akku lädt 389 W. Kein Netzbezug, Akku lädt = grün. */
+    @Test fun chargingBatteryIsNotGridDraw() {
+        val grid = de.isolarwidget.logic.GridBalance.gridW(675.0, 282.0, 389.0, true)!!
+        assertEquals(-4.0, grid, 0.01)
+        val v = vals(675.0, 282.0, grid = grid, batt = 389.0)
+        val a = Surplus.ampel(v, 1500, now, now)
+        assertEquals(de.isolarwidget.logic.Ampel.GRUEN to de.isolarwidget.logic.PowerFlow.IN_BATTERIE, a.ampel to a.flow)
+        // Ohne Live-Wert vom Akku lieber keine Zahl als eine falsche
+        assertNull(de.isolarwidget.logic.GridBalance.gridW(675.0, 282.0, null, true))
+        val row = de.isolarwidget.logic.LiveCompare.rows(v, fresh(675.0, 282.0, batt = 389.0)).single { it.label == "Akku-Leistung" }
+        assertEquals("lädt 389 W" to "GLEICH", row.widget to row.status.name)
+        assertEquals("gibt 800 W", de.isolarwidget.logic.LiveCompare.batteryText(-800.0))
+    }
+
+    @Test fun pollLogLineShowsAllInputs() {
+        assertEquals("PV 675 W · Haus 282 W · Akku lädt 389 W → Netz 4 W Einsp. (berechnet)\n  roh",
+            de.isolarwidget.data.PollLog.line(675.0, 282.0, 389.0, -4.0, false, "roh"))
+        assertEquals("PV 675 W · Haus 282 W · Akku – → Netz fehlt\n  roh",
+            de.isolarwidget.data.PollLog.line(675.0, 282.0, null, null, false, "roh"))
     }
 
     @Test fun liveCheckExplainsCalculation() {

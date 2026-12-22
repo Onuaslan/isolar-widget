@@ -21,8 +21,6 @@ data class LiveFresh(
     /** Momentaner Netzwert; null, wenn weder Anlage noch Gerät einen liefern. */
     val gridW: Double?,
     val batteryW: Double?,
-    /** false = Akkuleistung nur als Mittel aus den Tageszählern. */
-    val batteryLive: Boolean,
     val points: List<RawPoint> = emptyList(),
 )
 
@@ -42,6 +40,7 @@ object LiveCompare {
         power("PV", v?.pvPowerW, f.pvW),
         power("Haus", v?.loadPowerW, f.loadW),
         soc(v?.batterySocPct, f.socPct),
+    ) + listOfNotNull(battery(v, f).takeIf { v?.batterySocPct != null || f.socPct != null }) + listOf(
         grid(v, f),
     )
 
@@ -53,6 +52,20 @@ object LiveCompare {
     private fun soc(w: Double?, c: Double?): LiveRow {
         val s = if (w == null || c == null) LiveStatus.UNKLAR else if (abs(w - c) <= 2.0) LiveStatus.GLEICH else LiveStatus.ANDERS
         return LiveRow("Akku", Format.percent(w), Format.percent(c), s, changed(s))
+    }
+
+    private fun battery(v: PvValues?, f: LiveFresh): LiveRow {
+        val w = v?.batteryPowerW; val c = f.batteryW
+        val s = if (w == null || c == null) LiveStatus.UNKLAR else if (samePower(w, c)) LiveStatus.GLEICH else LiveStatus.ANDERS
+        return LiveRow("Akku-Leistung", batteryText(w), batteryText(c), s, changed(s))
+    }
+
+    /** Akku-Leistung mit Richtung: „lädt 389 W“, „gibt 800 W“, „0 W“. */
+    fun batteryText(w: Double?): String = when {
+        w == null -> "–"
+        Math.round(w) == 0L -> "0 W"
+        w > 0 -> "lädt ${Format.power(w)}"
+        else -> "gibt ${Format.power(-w)}"
     }
 
     private fun changed(s: LiveStatus) =
@@ -71,8 +84,7 @@ object LiveCompare {
         val c = f.gridW ?: calculated
         val s = if (w == null || c == null) LiveStatus.UNKLAR else if (samePower(w, c)) LiveStatus.GLEICH else LiveStatus.ANDERS
         val calc = calculated?.let {
-            "Berechnet, iSolarCloud liefert keinen Live-Netzwert:\n" + balanceText(f.pvW!!, f.loadW!!, f.batteryW, it) +
-                if (f.batteryW != null && !f.batteryLive) "\n(Akku als Durchschnitt der letzten Minuten)" else ""
+            "Berechnet, iSolarCloud liefert keinen Live-Netzwert:\n" + balanceText(f.pvW!!, f.loadW!!, f.batteryW, it)
         }
         return LiveRow("Netz", gridText(w), if (c == null) NO_LIVE else gridText(c), s,
             listOfNotNull(calc, changed(s)).joinToString("\n").ifEmpty { null })

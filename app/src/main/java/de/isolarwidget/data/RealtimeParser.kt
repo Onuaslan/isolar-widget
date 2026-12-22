@@ -51,8 +51,26 @@ object RealtimeParser {
             val x = p.num("p$a"); val y = p.num("p$b")
             return if (x == null && y == null) null else (x ?: 0.0) - (y ?: 0.0)
         }
-        return diff(DEV_PURCHASED, DEV_EXPORT) to diff(DEV_BATT_CHARGE, DEV_BATT_DISCHARGE)
+        return diff(DEV_PURCHASED, DEV_EXPORT) to batteryW(p.num("p$DEV_BATT_CHARGE"), p.num("p$DEV_BATT_DISCHARGE"))
     }
+
+    /** Akku aus Laden/Entladen. Kommt nur einer der beiden und der ist 0, könnte der andere gerade fließen → keine Aussage. */
+    private fun batteryW(charge: Double?, discharge: Double?): Double? = when {
+        charge != null && discharge != null -> charge - discharge
+        charge != null && charge != 0.0 -> charge
+        discharge != null && discharge != 0.0 -> -discharge
+        else -> null
+    }
+
+    /** Rohwerte Laden/Entladen und Messzeitpunkt des Geräts für das Abruf-Protokoll. */
+    fun batteryRaw(resultData: JsonObject): String {
+        val p = deviceMap(resultData) ?: return "keine Werte"
+        return "13126=${p.str("p$DEV_BATT_CHARGE") ?: "–"} 13150=${p.str("p$DEV_BATT_DISCHARGE") ?: "–"}${timeText(p)}"
+    }
+
+    /** Zeitangaben, die iSolarCloud zu den Werten mitliefert (Feldname je nach Anlage), sonst leer. */
+    fun timeText(point: JsonObject?): String = point?.keys.orEmpty().filter { "time" in it.lowercase() }
+        .mapNotNull { k -> point!!.str(k)?.takeIf { it.isNotBlank() && it != "--" }?.let { " $k=$it" } }.joinToString("")
 
     fun deviceMap(resultData: JsonObject): JsonObject? =
         (resultData["device_point_list"] as? JsonArray)?.firstNotNullOfOrNull { it.asPointMap() }

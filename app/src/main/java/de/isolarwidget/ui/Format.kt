@@ -6,6 +6,9 @@ import java.util.Locale
 import kotlin.math.abs
 
 object Format {
+    /** „1.0.0 (69)“: Versionsname und Build-Nummer (= Versionscode in der Play Console). */
+    val appVersion: String get() = "${de.isolarwidget.BuildConfig.VERSION_NAME} (${de.isolarwidget.BuildConfig.VERSION_CODE})"
+
     fun power(w: Double?): String = when {
         w == null -> "–"
         abs(w) >= 1000 -> String.format(Locale.GERMANY, "%.2f kW", w / 1000)

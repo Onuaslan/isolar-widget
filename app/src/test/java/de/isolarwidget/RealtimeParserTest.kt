@@ -65,4 +65,16 @@ class RealtimeParserTest {
         assertNull(pv[50])                    // 12:30 ohne PV-Wert
         assertEquals(900f, load[50]!!, 0.1f)
     }
+
+    private fun battery(points: String): Double? = RealtimeParser.parseDevice(
+        kotlinx.serialization.json.Json.parseToJsonElement("""{"device_point_list":[{"device_point":{$points}}]}""") as kotlinx.serialization.json.JsonObject,
+    ).second
+
+    @Test fun batteryPowerNeedsBothDirectionsOrARealValue() {
+        assertEquals(389.0, battery(""""p13126":"389","p13150":"0"""")!!, 0.01)
+        assertEquals(-800.0, battery(""""p13126":"0","p13150":"800"""")!!, 0.01)
+        assertEquals(389.0, battery(""""p13126":"389","p13150":"--"""")!!, 0.01)
+        // nur „Entladen = 0“ geliefert: der Akku könnte gerade laden
+        org.junit.Assert.assertNull(battery(""""p13150":"0""""))
+    }
 }

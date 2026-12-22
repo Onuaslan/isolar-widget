@@ -217,15 +217,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         fun at(ms: Long?) = ms?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).format(tf) } ?: "–"
         fun w(x: Double?) = x?.let { "${Math.round(it)} W" } ?: "–"
         val widget = buildString {
-            append("Live-Prüfung ${at(now)}\n\n")
+            append("Live-Prüfung ${at(now)}\nPV Control Version ${Format.appVersion}\n\n")
             append("== Widget zeigt (Stand ${at(snap.lastUpdatedEpochMs)}) ==\n")
             append("Ampel: ${Format.ampel(amp)}\n")
             append("Netz: ${w(v?.gridPowerW)} (+ Bezug / − Einspeisung)\n")
             append("Netzwert-Quelle: ${if (v?.gridCalculated == true) "berechnet, ${v.gridBasis}" else if (v?.gridPowerW != null) "Live-Wert" else "keine"}")
             append(" · letzter Abruf: ${repo.lastSource}\n")
-            append("Akku: ${w(v?.batteryPowerW)}${if (v?.batteryMeasured == false) " (nicht gemessen)" else ""}\n")
+            append("Akku: ${de.isolarwidget.logic.LiveCompare.batteryText(v?.batteryPowerW)}\n")
             append("PV: ${w(v?.pvPowerW)}   Haus: ${w(v?.loadPowerW)}   Akku-Stand: ${v?.batterySocPct?.let { "${Math.round(it)} %" } ?: "–"}\n")
-            append("Heute: Bezug ${Format.number(v?.gridBuyTodayKwh)} kWh, Einspeisung ${Format.number(v?.feedInTodayKwh)} kWh\n\n")
+            append("Heute: Bezug ${Format.number(v?.gridBuyTodayKwh)} kWh, Einspeisung ${Format.number(v?.feedInTodayKwh)} kWh\n")
+            v?.gridBasis?.let { append("Rechnung: $it\n") }
+            append("\n")
+            append("== Letzte Abrufe (neueste zuerst) ==\n")
+            append(repo.pollLog.entries().joinToString("\n").ifEmpty { "noch keine" }).append("\n\n")
         }
         val fresh = repo.liveCheck()
         val error = fresh.exceptionOrNull()?.message
