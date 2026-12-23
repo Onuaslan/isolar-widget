@@ -39,7 +39,9 @@ object RealtimeParser {
      */
     const val DEV_PURCHASED = "13149"
     const val DEV_EXPORT = "13121"
-    val DEVICE_POINTS = listOf("13003", "13011", "13119", DEV_EXPORT, "13126", "13141", DEV_PURCHASED, "13150")
+    const val DEV_DC_POWER = "13003"   // W: PV-Eingang (Gleichstrom)
+    const val DEV_AC_POWER = "13011"   // W: Abgabe des Wechselrichters (PV + Akku)
+    val DEVICE_POINTS = listOf(DEV_DC_POWER, DEV_AC_POWER, "13119", DEV_EXPORT, "13126", "13141", DEV_PURCHASED, "13150")
 
     const val DEV_BATT_CHARGE = "13126"
     const val DEV_BATT_DISCHARGE = "13150"
@@ -51,21 +53,33 @@ object RealtimeParser {
             val x = p.num("p$a"); val y = p.num("p$b")
             return if (x == null && y == null) null else (x ?: 0.0) - (y ?: 0.0)
         }
-        return diff(DEV_PURCHASED, DEV_EXPORT) to batteryW(p.num("p$DEV_BATT_CHARGE"), p.num("p$DEV_BATT_DISCHARGE"))
+        return diff(DEV_PURCHASED, DEV_EXPORT) to
+            batteryW(p.num("p$DEV_BATT_CHARGE"), p.num("p$DEV_BATT_DISCHARGE"), p.num("p$DEV_DC_POWER"), p.num("p$DEV_AC_POWER"))
     }
 
-    /** Akku aus Laden/Entladen. Kommt nur einer der beiden und der ist 0, könnte der andere gerade fließen → keine Aussage. */
-    private fun batteryW(charge: Double?, discharge: Double?): Double? = when {
-        charge != null && discharge != null -> charge - discharge
-        charge != null && charge != 0.0 -> charge
-        discharge != null && discharge != 0.0 -> -discharge
-        else -> null
+    /**
+     * Akku aus Laden/Entladen (+ laden / − entladen). Kommt nur einer der beiden und der ist 0, könnte der andere gerade fließen.
+     * Dann zählt PV-Eingang − Abgabe des Wechselrichters: Was er mehr abgibt, als die PV liefert, kommt aus dem Akku.
+     * Die gemessene 0 schließt dabei ihre Richtung aus (Umwandlungsverluste sind kein Laden). Fehlt auch das: keine Aussage.
+     */
+    private fun batteryW(charge: Double?, discharge: Double?, dcW: Double?, acW: Double?): Double? {
+        if (charge != null && discharge != null) return charge - discharge
+        if (charge != null && charge != 0.0) return charge
+        if (discharge != null && discharge != 0.0) return -discharge
+        if (dcW == null || acW == null) return null
+        val derived = dcW - acW
+        return when {
+            charge != null -> minOf(derived, 0.0)
+            discharge != null -> maxOf(derived, 0.0)
+            else -> derived
+        }
     }
 
-    /** Rohwerte Laden/Entladen und Messzeitpunkt des Geräts für das Abruf-Protokoll. */
+    /** Rohwerte Laden/Entladen, Wechselrichter-Leistung und Messzeitpunkt des Geräts für das Abruf-Protokoll. */
     fun batteryRaw(resultData: JsonObject): String {
         val p = deviceMap(resultData) ?: return "keine Werte"
-        return "13126=${p.str("p$DEV_BATT_CHARGE") ?: "–"} 13150=${p.str("p$DEV_BATT_DISCHARGE") ?: "–"}${timeText(p)}"
+        return "13126=${p.str("p$DEV_BATT_CHARGE") ?: "–"} 13150=${p.str("p$DEV_BATT_DISCHARGE") ?: "–"} " +
+            "13003=${p.str("p$DEV_DC_POWER") ?: "–"} 13011=${p.str("p$DEV_AC_POWER") ?: "–"}${timeText(p)}"
     }
 
     /** getOpenPointInfo → (Nummer, Name). Der Name heißt je nach API-Version unterschiedlich. */
