@@ -22,6 +22,8 @@ import de.isolarwidget.data.auth.AppCredentials
 import de.isolarwidget.data.auth.CredentialStore
 import de.isolarwidget.data.auth.OAuth
 import de.isolarwidget.data.auth.TokenManager
+import de.isolarwidget.data.auth.callWithToken
+import de.isolarwidget.data.auth.optionalCall
 import de.isolarwidget.data.cache.DayCurve
 import de.isolarwidget.data.cache.PvCache
 import de.isolarwidget.data.cache.PvValues
@@ -339,6 +341,7 @@ class PvRepository private constructor(context: Context) {
             store.deviceKey = null
         }
         var batteryOnly: DeviceFlow? = null
+        val withoutBattery = mutableListOf<String>()
         for (d in candidates(devices(api, bearer, plantId))) {
             val r = runCatching { read(d) }.onFailure { if (it is AuthException) throw it }.getOrNull() ?: continue
             if (r.gridW != null) {
@@ -346,8 +349,10 @@ class PvRepository private constructor(context: Context) {
                 return@runCatching r
             }
             if (batteryOnly == null && r.batteryW != null) batteryOnly = r
+            // Nur der Hybrid-Wechselrichter (14) führt Akku-Werte: seine Rohwerte zeigen, was gefehlt hat
+            if (r.batteryW == null && d.type == 14) withoutBattery += r.raw
         }
-        batteryOnly ?: DeviceFlow(null, null, "kein Gerät lieferte Akku-Leistung")
+        batteryOnly ?: DeviceFlow(null, null, (listOf("kein Gerät lieferte Akku-Leistung") + withoutBattery).joinToString(" · "))
     }.onFailure { if (it is AuthException) throw it }.getOrElse { DeviceFlow(null, null, "Geräte: ${describe(it)}") }
 
     /**
@@ -394,16 +399,10 @@ class PvRepository private constructor(context: Context) {
         (listOf(header) + parts).joinToString("\n\n")
     }.getOrElse { "Geräte: ${describe(it)}" }
 
-    /** Führt einen Aufruf aus; bei Auth-Fehler genau einmal Token erneuern und wiederholen. */
+    /** Führt einen Aufruf mit gültigem Token aus, siehe [callWithToken]. */
     private suspend fun <T> authed(block: suspend (IsolarApi, String) -> T): T {
         val api = ApiClient.forRegion(store.credentials.region)
-        val token = tokens.validAccessToken()
-        return try {
-            block(api, "Bearer $token")
-        } catch (e: AuthException) {
-            val fresh = tokens.forceRefresh(token)
-            block(api, "Bearer $fresh")
-        }
+        return callWithToken(tokens.validAccessToken(), tokens::forceRefresh) { block(api, "Bearer $it") }
     }
 
     private fun body(extra: JsonObjectBuilder.() -> Unit): JsonObject = buildJsonObject {
@@ -444,10 +443,11 @@ class PvRepository private constructor(context: Context) {
                     out.append("\nGerät typ ${d.type} ${d.name} (${d.psKey})\n")
                     // Unbekannter Gerätetyp: erst fragen, welche Messpunkte es dafür gibt
                     val known = devicePointIds(d.type)
-                    val open = if (known != null) emptyList() else runCatching { openPoints(api, bearer, d.type) }
-                        .onFailure { if (it is AuthException) throw it }
-                        .getOrElse { out.append("Messpunkt-Liste: ${describe(it)}\n"); emptyList() }
-                    if (known == null) out.append("${open.size} Messpunkte laut iSolarCloud\n")
+                    val open = if (known != null) emptyList() else optionalCall({
+                        out.append("Messpunkt-Liste: ${if (it is AuthException) "für diese App nicht freigegeben (${it.message})" else describe(it)}\n")
+                    }) {
+                        openPoints(api, bearer, d.type).also { out.append("${it.size} Messpunkte laut iSolarCloud\n") }
+                    }.orEmpty()
                     if (open.isNotEmpty()) out.append(open.take(60).joinToString(", ") { "${it.first} ${it.second}" }).append("\n")
                     val ids = known ?: open.map { it.first }.take(300).ifEmpty { RealtimeParser.DEVICE_POINTS }
                     val lines = ids.chunked(50).map { chunk ->
