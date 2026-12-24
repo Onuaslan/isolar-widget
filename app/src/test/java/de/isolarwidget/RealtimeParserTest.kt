@@ -102,4 +102,12 @@ class RealtimeParserTest {
         // Fehlt auch die Wechselrichter-Leistung, wird nicht geraten
         assertNull(battery(""""p13126":"0.0","p13003":"0.0""""))
     }
+
+    /** Akku leer (5 %), Messung vom 24.12.2026: Der Wechselrichter zieht im Leerlauf 32 W, das Haus läuft am Netz. */
+    @Test fun emptyBatteryAtNightIsGridPowerEvenWithoutDischargePoint() {
+        for (points in listOf(""""p13126":"0.0","p13150":"0.0"""", """"p13126":"0.0"""")) {
+            val batt = battery("""$points,"p13003":"0.0","p13011":"-32.0"""")
+            assertEquals(points, 704.0, de.isolarwidget.logic.GridBalance.gridW(0.0, 704.0, batt, true)!!, 0.01)
+        }
+    }
 }
