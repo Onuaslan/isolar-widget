@@ -99,9 +99,15 @@ class WidgetLiveCheckPreviewTest {
     }
 
     // WP Control: Signal ab Überschuss
-    private fun wpCard(name: String, mode: ThemeMode, on: Boolean) = render(name, mode) {
-        Column(Modifier.padding(18.dp)) { de.isolarwidget.ui.WpControlCard(de.isolarwidget.settings.Settings(heatPumpLink = on), true) {} }
+    private fun wpCheck(surplus: Double, sent: Boolean) = de.isolarwidget.logic.HeatPumpCheck(at, surplus, 46.0, 1500, sent)
+    private fun wpCard(name: String, mode: ThemeMode, vararg checks: de.isolarwidget.logic.HeatPumpCheck?) = render(name, mode) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            checks.forEach { c ->
+                val on = c != null
+                de.isolarwidget.ui.WpControlCard(de.isolarwidget.settings.Settings(heatPumpLink = on), de.isolarwidget.logic.HeatPumpStatus.of(on, true, c, null)) {}
+            }
+        }
     }
-    @Test fun wpControlCard() = wpCard("app_wp_control.png", ThemeMode.DUNKEL, true)
-    @Test fun wpControlCardOff() = wpCard("app_wp_control_aus_hell.png", ThemeMode.HELL, false)
+    @Test fun wpControlCard() = wpCard("app_wp_control.png", ThemeMode.DUNKEL, wpCheck(2300.0, true), wpCheck(900.0, false))
+    @Test fun wpControlCardLight() = wpCard("app_wp_control_aus_hell.png", ThemeMode.HELL, wpCheck(900.0, false), null)
 }

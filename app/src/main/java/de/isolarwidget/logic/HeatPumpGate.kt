@@ -20,6 +20,8 @@ object HeatPumpGate {
     fun maySend(v: PvValues, minSurplusW: Int): Boolean {
         val soc = v.batterySocPct ?: return false
         val surplus = surplusW(v) ?: return false
-        return soc >= MIN_SOC_PCT && surplus > 0 && surplus >= minSurplusW
+        return soc >= MIN_SOC_PCT && enoughSurplus(surplus, minSurplusW)
     }
+
+    fun enoughSurplus(surplusW: Double, minSurplusW: Int) = surplusW > 0 && surplusW >= minSurplusW
 }
