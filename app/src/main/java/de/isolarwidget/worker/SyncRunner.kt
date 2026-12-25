@@ -2,11 +2,13 @@ package de.isolarwidget.worker
 
 import android.content.Context
 import de.isolarwidget.data.PvRepository
+import de.isolarwidget.data.cache.PvValues
 import de.isolarwidget.data.forecast.ForecastRepository
 import de.isolarwidget.link.HeatPumpLink
 import de.isolarwidget.live.LiveService
 import de.isolarwidget.live.Notifier
 import de.isolarwidget.live.PvTileService
+import de.isolarwidget.logic.HeatPumpCheck
 import de.isolarwidget.logic.HeatPumpGate
 import de.isolarwidget.logic.NotifyRules
 import de.isolarwidget.logic.Surplus
@@ -27,6 +29,17 @@ object SyncRunner {
     /** Nie gleichzeitig mit einem Abruf: Das Modul im Heimnetz erlaubt oft nur eine Verbindung. */
     suspend fun <T> exclusive(block: suspend () -> T): T = mutex.withLock { block() }
 
+    /** Erst bei genug Überschuss und Akku ab 20 % senden, vorher bekommt WP Control nichts. Merkt sich das Ergebnis fürs Statusfeld. */
+    private suspend fun signalHeatPump(app: Context, settings: AppSettings, v: PvValues?) {
+        val cfg = settings.current()
+        if (!cfg.heatPumpLink) return
+        val send = v != null && HeatPumpGate.maySend(v, cfg.heatPumpMinSurplusW) && HeatPumpLink.isInstalled(app)
+        if (send) HeatPumpLink.send(app, v!!)
+        settings.saveHeatPumpCheck(HeatPumpCheck(
+            System.currentTimeMillis(), v?.let(HeatPumpGate::surplusW), v?.batterySocPct, cfg.heatPumpMinSurplusW, sent = send, failed = v == null,
+        ))
+    }
+
     suspend fun run(context: Context) = mutex.withLock {
         val app = context.applicationContext
         val repo = PvRepository.get(app)
@@ -36,10 +49,8 @@ object SyncRunner {
             // Werte auch an WP Control (Wärmepumpe) geben: PV-Überschuss → Warmwasser
             ok = repo.sync().onSuccess {
                 // Im Minutentakt des Heimnetz-Modus nur bei jeder Cloud-Runde (etwa alle 5 min) senden, dann aber mit Live-Werten
-                val cfg = settings.current()
-                // Erst bei genug Überschuss und Akku ab 20 %, vorher bekommt WP Control nichts
-                if (repo.lastSyncUsedCloud && cfg.heatPumpLink && HeatPumpGate.maySend(it, cfg.heatPumpMinSurplusW)) HeatPumpLink.send(app, it)
-            }.isSuccess
+                if (repo.lastSyncUsedCloud) signalHeatPump(app, settings, it)
+            }.onFailure { signalHeatPump(app, settings, null) }.isSuccess
         } finally {
             repo.cache.setSyncing(false)
             Widgets.updateAll(app)

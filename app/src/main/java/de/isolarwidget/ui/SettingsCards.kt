@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.isolarwidget.logic.HeatPumpGate
+import de.isolarwidget.logic.HeatPumpStatus
 import de.isolarwidget.logic.Tariff
 import de.isolarwidget.settings.Accent
 import de.isolarwidget.settings.InfoLine
@@ -158,7 +159,7 @@ fun NotificationsCard(cfg: Settings, update: ((Settings) -> Settings) -> Unit) {
 // ---------------- WP Control ----------------
 
 @Composable
-fun WpControlCard(cfg: Settings, installed: Boolean, update: ((Settings) -> Settings) -> Unit) {
+fun WpControlCard(cfg: Settings, status: HeatPumpStatus, update: ((Settings) -> Settings) -> Unit) {
     PvCard {
         CardTitle("WP Control (Wärmepumpe)")
         Spacer8()
@@ -175,15 +176,20 @@ fun WpControlCard(cfg: Settings, installed: Boolean, update: ((Settings) -> Sett
                 style = TextStyle(color = if (cfg.heatPumpLink) Pv.Text else Pv.Sub, fontSize = 16.sp, fontWeight = FontWeight.Bold),
             )
         }
-        Text(
-            if (installed) "● WP Control ist installiert" else "● WP Control ist nicht installiert",
-            style = TextStyle(color = if (installed) Pv.Green else Pv.Sub, fontSize = 13.sp), modifier = Modifier.padding(top = 4.dp),
-        )
-        Text(
-            "WP Control bekommt erst Werte, wenn beides erfüllt ist, vorher nichts. Ob Warmwasser startet, " +
-                "stellst du in WP Control ein. Aus = PV Control schickt nichts mehr.",
-            style = TextStyle(color = Pv.Sub, fontSize = 13.sp), modifier = Modifier.padding(top = 6.dp),
-        )
+        HeatPumpStatusBox(status)
+    }
+}
+
+@Composable
+private fun HeatPumpStatusBox(status: HeatPumpStatus) {
+    val color = when (status.kind) {
+        HeatPumpStatus.Kind.SENT -> Pv.Green
+        HeatPumpStatus.Kind.BLOCKED -> Pv.Yellow
+        HeatPumpStatus.Kind.NEUTRAL -> Pv.Sub
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp).border(1.dp, color, RoundedCornerShape(14.dp)).padding(12.dp)) {
+        Text("● ${status.title}", style = TextStyle(color = color, fontSize = 15.sp, fontWeight = FontWeight.Bold))
+        status.lines.forEach { Text(it, style = TextStyle(color = Pv.Text, fontSize = 14.sp), modifier = Modifier.padding(top = 3.dp)) }
     }
 }
 

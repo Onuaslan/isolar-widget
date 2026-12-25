@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import de.isolarwidget.logic.HeatPumpCheck
 import de.isolarwidget.logic.HeatPumpGate
 import de.isolarwidget.logic.NotifyConfig
 import de.isolarwidget.logic.NotifyState
@@ -105,6 +106,16 @@ class AppSettings(context: Context) {
         p[F_ROOF] = f.roof.name; p[F_TILT] = f.tilt; p[F_AUTO] = f.autoLearn; p[F_STRICT] = f.strictness.name
     }
 
+    // ---------- Signal an WP Control ----------
+
+    /** Letzte Prüfung und Zeitpunkt des letzten gesendeten Signals. */
+    val heatPumpCheck: Flow<Pair<HeatPumpCheck?, Long?>> = store.data.map { it[HP_CHECK]?.let(HeatPumpCheck::decode) to it[HP_SENT] }
+
+    suspend fun saveHeatPumpCheck(c: HeatPumpCheck) = store.edit {
+        it[HP_CHECK] = c.encode()
+        if (c.sent) it[HP_SENT] = c.atMs
+    }
+
     // ---------- Zustand der Hinweise ----------
 
     suspend fun notifyState(): NotifyState = store.data.first().let { p ->
@@ -194,6 +205,8 @@ class AppSettings(context: Context) {
         private val LIVE = booleanPreferencesKey("live_mode")
         private val LIVE_NOTIF = booleanPreferencesKey("live_notification")
         private val HEAT_PUMP = booleanPreferencesKey("heat_pump_link")
+        private val HP_CHECK = stringPreferencesKey("heat_pump_check")
+        private val HP_SENT = longPreferencesKey("heat_pump_sent_ms")
         private val HEAT_PUMP_W = intPreferencesKey("heat_pump_min_surplus_w")
         private val N_FULL = booleanPreferencesKey("n_full")
         private val N_FULL_SOC = intPreferencesKey("n_full_soc")

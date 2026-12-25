@@ -237,7 +237,10 @@ class MainActivity : ComponentActivity() {
                             LiveCard(cfg, { t -> askPermission(); update(t) }, ::openAppSettings)
                             HomeModeCard(ui.home, vm::editHome, vm::setHomeEnabled) { vm.testHome(); showHomeTest = true }
                             NotificationsCard(cfg) { t -> askPermission(); update(t) }
-                            WpControlCard(cfg, remember { de.isolarwidget.link.HeatPumpLink.isInstalled(this@MainActivity) }, update)
+                            val wpInstalled = remember { de.isolarwidget.link.HeatPumpLink.isInstalled(this@MainActivity) }
+                            val (wpCheck, wpSentMs) = remember { de.isolarwidget.settings.AppSettings.get(this@MainActivity).heatPumpCheck }
+                                .collectAsStateWithLifecycle(null to null).value
+                            WpControlCard(cfg, de.isolarwidget.logic.HeatPumpStatus.of(cfg.heatPumpLink, wpInstalled, wpCheck, wpSentMs), update)
                             ForecastSettingsCard(cfg, update, usePhoneLocation, locationMessage)
                             PricesCard(cfg, update)
                             AppearanceCard(cfg, update)
