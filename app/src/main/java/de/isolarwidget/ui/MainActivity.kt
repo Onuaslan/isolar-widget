@@ -190,7 +190,7 @@ class MainActivity : ComponentActivity() {
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             HeroCard(snap, onRefresh = { vm.syncNow() })
-                            SunForecastCard(outlook, cfg, snap.values?.dailyYieldKwh, onSetup = { showSettings = true })
+                            SunForecastCard(outlook, cfg, snap, onSetup = { showSettings = true })
                             DayTiles(snap.values)
                             liveCheckEntry()
                             NowCard(snap, cfg)
@@ -207,7 +207,7 @@ class MainActivity : ComponentActivity() {
                     }
                 } else {
                     HeroCard(snap, onRefresh = { vm.syncNow() })
-                    SunForecastCard(outlook, cfg, snap.values?.dailyYieldKwh, onSetup = { showSettings = true })
+                    SunForecastCard(outlook, cfg, snap, onSetup = { showSettings = true })
                     DayTiles(snap.values)
                     liveCheckEntry()
                     DayCurveCard(snap)

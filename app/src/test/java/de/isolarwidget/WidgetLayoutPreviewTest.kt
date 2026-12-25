@@ -144,4 +144,23 @@ class WidgetLayoutPreviewTest {
     @Test fun honorSmallCloud() = honor { render("widget_small_honor_cloud.png", SmallWidget(), DpSize(110.dp, 172.dp), DpSize(150.dp, 180.dp), from(false)) }
     @Test fun honorTallLow() = honor { render("widget_wide_4x3_honor_wenig.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(310.dp, 255.dp), honorSnap, o = outlook(SunLevel.WENIG)) }
     @Test fun honorTallNone() = honor { render("widget_wide_4x3_honor_ohne.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(310.dp, 255.dp), honorSnap) }
+
+    // ---- Wasch-Empfehlung nach echter Produktion (Wetterbericht: heute kaum Sonne, morgen schön) ----
+    private fun hourlyOutlook(todayW: Double): SunOutlook {
+        fun day(i: Long, w: Double) = DayForecast(LocalDate.now().plusDays(i), 1.0, null, SunLevel.WENIG,
+            hourlyW = List(24) { w }, codes = List(24) { 3 }, thresholdW = 200.0)
+        return SunOutlook(listOf(day(0, todayW), day(1, 300.0)), null, System.currentTimeMillis())
+    }
+    private fun washNow(name: String, pv: Double, load: Double, todayW: Double = 60.0) = honor {
+        val s = snap.copy(
+            values = snap.values!!.copy(consumptionTodayKwh = 15.2, dailyYieldKwh = 3.0, pvPowerW = pv, loadPowerW = load, gridPowerW = load - pv),
+            curve = DayCurve.EMPTY,
+        )
+        render(name, WideWidget(), DpSize(250.dp, 240.dp), DpSize(310.dp, 255.dp), s, o = hourlyOutlook(todayW))
+    }
+    @Test fun washNowGood() = washNow("widget_wide_4x3_honor_wasch_jetzt.png", 2500.0, 600.0)
+    @Test fun washNowSome() = washNow("widget_wide_4x3_honor_wasch_geht.png", 1500.0, 600.0)
+    @Test fun washNowHouse() = washNow("widget_wide_4x3_honor_wasch_haus.png", 2500.0, 2600.0)
+    @Test fun washNowWait() = washNow("widget_wide_4x3_honor_wasch_warten.png", 300.0, 600.0, todayW = 260.0)
+    @Test fun washNowForecast() = washNow("widget_wide_4x3_honor_wasch_nicht.png", 200.0, 600.0)
 }
