@@ -75,6 +75,7 @@ import de.isolarwidget.data.forecast.ForecastRepository
 import de.isolarwidget.data.forecast.SunOutlook
 import de.isolarwidget.logic.SunForecast
 import de.isolarwidget.logic.SunLevel
+import de.isolarwidget.logic.WashNow
 import kotlinx.coroutines.flow.map
 
 /** Aktualisiert alle Widget-Typen (nach Sync, Refresh, Einstellungen). */
@@ -255,7 +256,10 @@ private fun MiddleBlock(s: PvSnapshot) {
     val ampText = Format.ampel(amp, short = true)
     val lit = when (amp.ampel) { Ampel.ROT -> 0; Ampel.GELB -> 1; Ampel.GRUEN -> 2; Ampel.GRAU -> -1 }
     // Prognose eingeschaltet, aber keine Daten (offline, Fehler, Standort fehlt): „Keine Prognose“ statt raten
-    val rec = SunForecast.recommend(LocalOutlook.current.days, LocalDateTime.now())
+    // Echte Produktion geht vor Wetterbericht; ohne eingeschaltete Prognose bleibt der Bereich wie bisher
+    val now = LocalDateTime.now()
+    val live = if (cfg.forecast.enabled) WashNow.live(s, now, System.currentTimeMillis()) else null
+    val rec = SunForecast.recommend(LocalOutlook.current.days, now, live, cfg.forecast.strictness)
         ?: if (cfg.forecast.enabled) de.isolarwidget.logic.Recommendation.NO_FORECAST else null
     // Mit Empfehlung etwas kleinere Kreise, damit der Text links Platz hat
     val ring = (realHeight() - WIDE_FULL - 22.dp).coerceIn(40.dp, if (rec != null) 52.dp else 62.dp)
@@ -274,11 +278,12 @@ private fun MiddleBlock(s: PvSnapshot) {
                 val col = levelColor(rec.level)
                 Spacer(GlanceModifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val icon = if (rec.chancePct != null || rec.noData) 34.dp else 26.dp
+                    val icon = if (rec.chancePct != null || rec.noData || rec.live) 34.dp else 26.dp
                     Image(
                         provider = ImageProvider(
                             if (rec.chancePct != null) WidgetGraphics.ring(rec.chancePct.toDouble(), (34 * density).toInt(), intArrayOf(col.toArgbInt()), st.ringTrack, st.ringText)
                             else if (rec.noData) WidgetGraphics.ring(null, (34 * density).toInt(), intArrayOf(col.toArgbInt()), st.ringTrack, st.ringText)
+                            else if (rec.live) WidgetGraphics.weather(SunLevel.GUT.ordinal, (34 * density).toInt(), col.toArgbInt())
                             else WidgetGraphics.weather(rec.level.ordinal, (26 * density).toInt(), col.toArgbInt()),
                         ),
                         contentDescription = rec.chancePct?.let { "Wasch-Chance $it Prozent" }, modifier = GlanceModifier.size(icon),
