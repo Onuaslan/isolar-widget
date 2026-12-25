@@ -32,10 +32,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import de.isolarwidget.data.cache.PvSnapshot
 import de.isolarwidget.data.forecast.SunOutlook
 import de.isolarwidget.logic.Strictness
 import de.isolarwidget.logic.SunForecast
 import de.isolarwidget.logic.SunLevel
+import de.isolarwidget.logic.WashNow
 import de.isolarwidget.settings.Roof
 import de.isolarwidget.settings.Settings
 import de.isolarwidget.ui.theme.Pv
@@ -52,10 +54,10 @@ private fun levelColor(l: SunLevel): Color = when (l) {
 }
 
 @Composable
-private fun WeatherIcon(level: SunLevel, size: Dp) {
+private fun WeatherIcon(level: SunLevel, size: Dp, icon: SunLevel = level) {
     val px = with(LocalDensity.current) { size.roundToPx() }
     val color = levelColor(level)
-    val bmp = remember(level, px, color) { WidgetGraphics.weather(level.ordinal, px, color.toArgb()).asImageBitmap() }
+    val bmp = remember(icon, px, color) { WidgetGraphics.weather(icon.ordinal, px, color.toArgb()).asImageBitmap() }
     Image(bmp, contentDescription = null, modifier = Modifier.size(size))
 }
 
@@ -74,8 +76,9 @@ private fun ChanceRing(pct: Int, color: Color, size: Dp) {
  * und die nächsten 3 Tage. Ohne Standort ein Hinweis zum Einrichten.
  */
 @Composable
-fun SunForecastCard(outlook: SunOutlook, cfg: Settings, todayYieldKwh: Double?, onSetup: () -> Unit, modifier: Modifier = Modifier) {
+fun SunForecastCard(outlook: SunOutlook, cfg: Settings, snap: PvSnapshot, onSetup: () -> Unit, modifier: Modifier = Modifier) {
     if (!cfg.forecast.enabled) return
+    val todayYieldKwh = snap.values?.dailyYieldKwh
     PvCard(modifier) {
         CardTitle("Sonnen-Prognose")
         Spacer(Modifier.height(10.dp))
@@ -88,12 +91,14 @@ fun SunForecastCard(outlook: SunOutlook, cfg: Settings, todayYieldKwh: Double?, 
             SoftButton("Standort festlegen", onClick = onSetup)
             return@PvCard
         }
-        val rec = SunForecast.recommend(outlook.days, LocalDateTime.now())
+        val rec = LocalDateTime.now().let { now ->
+            SunForecast.recommend(outlook.days, now, WashNow.live(snap, now, System.currentTimeMillis()), cfg.forecast.strictness)
+        }
         if (rec == null) {
             Text("Prognose wird geladen …", style = TextStyle(color = Pv.Sub, fontSize = 14.sp))
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (rec.chancePct != null) ChanceRing(rec.chancePct, levelColor(rec.level), 56.dp) else WeatherIcon(rec.level, 44.dp)
+                if (rec.chancePct != null) ChanceRing(rec.chancePct, levelColor(rec.level), 56.dp) else WeatherIcon(rec.level, 44.dp, if (rec.live) SunLevel.GUT else rec.level)
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Text(rec.headline, style = TextStyle(color = levelColor(rec.level), fontSize = 21.sp, fontWeight = FontWeight.Bold))
@@ -142,6 +147,8 @@ fun SunForecastCard(outlook: SunOutlook, cfg: Settings, todayYieldKwh: Double?, 
                             Text(
                                 when {
                                     block == null -> d.window
+                                    // Neben „Jetzt waschen“ (echte Produktion) kein „nicht waschen“ aus der Prognose
+                                    pct < SunForecast.MIN_CHANCE && rec?.live == true && d.date == now.toLocalDate() -> "laut Prognose"
                                     pct < SunForecast.MIN_CHANCE -> "nicht waschen"
                                     else -> "${block.startHour} Uhr"
                                 },

@@ -47,6 +47,8 @@ data class Recommendation(
     val detailLevel: SunLevel? = null,
     /** Keine Prognose da: Ring zeigt „–“. */
     val noData: Boolean = false,
+    /** Beruht auf der echten Produktion statt auf der Prognose: Sonne statt Prozentring zeigen. */
+    val live: Boolean = false,
 ) {
     companion object {
         val NO_FORECAST = Recommendation(false, SunLevel.WENIG, "Keine Prognose", "Wetterdaten fehlen", detail = "Standort in der App prüfen", noData = true)
@@ -136,13 +138,16 @@ object SunForecast {
         return acc.filter { it.key !in bad && it.value.size == 2 }.mapValues { it.value.average() }
     }
 
+    /** Leistung (kW), die für einen Waschgang da sein soll. */
+    fun needKw(strictness: Strictness): Double =
+        when (strictness) { Strictness.LOCKER -> 1.0; Strictness.NORMAL -> 1.5; Strictness.STRENG -> 2.0 }
+
     /**
      * Einstrahlung (W/m²), ab der es im Fenster für Waschmaschine plus Haus reicht. Mit gelerntem
      * Anlagenfaktor aus der eigenen Leistung (locker 1,0 / normal 1,5 / streng 2,0 kW), sonst feste Werte.
      */
     fun thresholdW(factor: Double?, strictness: Strictness): Double {
-        val needKw = when (strictness) { Strictness.LOCKER -> 1.0; Strictness.NORMAL -> 1.5; Strictness.STRENG -> 2.0 }
-        if (factor != null && factor > 0.5) return (needKw / factor * 1000).coerceIn(120.0, 450.0)
+        if (factor != null && factor > 0.5) return (needKw(strictness) / factor * 1000).coerceIn(120.0, 450.0)
         return when (strictness) { Strictness.LOCKER -> 150.0; Strictness.NORMAL -> 200.0; Strictness.STRENG -> 250.0 }
     }
 
@@ -300,7 +305,11 @@ object SunForecast {
             after?.let { "übermorgen ${it.chancePct} %" }, after?.chancePct?.takeIf { it >= MIN_CHANCE }?.let(::levelOf))
     }
 
-    /** Text fürs Widget: bis 15 Uhr für heute (mit Hinweis, wenn morgen besser wird), danach für morgen. */
+    /** Empfehlung für Widget und App: Prognose, abgeglichen mit der echten Produktion ([live], null = nur Prognose). */
+    fun recommend(days: List<DayForecast>, now: LocalDateTime, live: LivePower?, strictness: Strictness): Recommendation? =
+        WashNow.adjust(recommend(days, now), days, now, live, strictness)
+
+    /** Text nur aus der Prognose: bis 15 Uhr für heute (mit Hinweis, wenn morgen besser wird), danach für morgen. */
     fun recommend(days: List<DayForecast>, now: LocalDateTime): Recommendation? {
         if (days.any { it.hourlyW != null }) return recommendDynamic(days, now)
         val today = days.firstOrNull { it.date == now.toLocalDate() }
