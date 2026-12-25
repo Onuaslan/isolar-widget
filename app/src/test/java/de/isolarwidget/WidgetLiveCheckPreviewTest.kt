@@ -97,4 +97,11 @@ class WidgetLiveCheckPreviewTest {
     @Test fun homeTestError() = render("app_heimnetz_fehler.png", ThemeMode.HELL) {
         de.isolarwidget.ui.HomeTestScreen(de.isolarwidget.ui.HomeTestResult(null, "", de.isolarwidget.data.home.HomeException.Unreachable().message), false, false, {}, {}, {})
     }
+
+    // WP Control: Signal ab Überschuss
+    private fun wpCard(name: String, mode: ThemeMode, on: Boolean) = render(name, mode) {
+        Column(Modifier.padding(18.dp)) { de.isolarwidget.ui.WpControlCard(de.isolarwidget.settings.Settings(heatPumpLink = on), true) {} }
+    }
+    @Test fun wpControlCard() = wpCard("app_wp_control.png", ThemeMode.DUNKEL, true)
+    @Test fun wpControlCardOff() = wpCard("app_wp_control_aus_hell.png", ThemeMode.HELL, false)
 }
