@@ -39,20 +39,36 @@ object RealtimeParser {
      */
     const val DEV_PURCHASED = "13149"
     const val DEV_EXPORT = "13121"
-    val DEVICE_POINTS = listOf("13003", "13011", "13119", DEV_EXPORT, "13126", "13141", DEV_PURCHASED, "13150")
+    val DEVICE_POINTS = listOf("13003", "13011", "13119", DEV_EXPORT, "13126", DEV_BATT_SOC, DEV_PURCHASED, "13150")
 
     const val DEV_BATT_CHARGE = "13126"
     const val DEV_BATT_DISCHARGE = "13150"
 
-    /** Netz (Bezug − Einspeisung) und Batterie (Laden − Entladen) aus Gerätedaten, je W. */
-    fun parseDevice(resultData: JsonObject): Pair<Double?, Double?> {
-        val p = deviceMap(resultData) ?: return null to null
+    const val DEV_BATT_SOC = "13141"
+
+    /** Werte der Geräteebene (null = nicht geliefert). */
+    data class DeviceValues(
+        val gridPowerW: Double? = null,
+        val batteryPowerW: Double? = null,
+        val batterySocPct: Double? = null,
+    )
+
+    /** Netz (Bezug − Einspeisung) und Batterie (Laden − Entladen) je W sowie Ladestand aus Gerätedaten. */
+    fun parseDevice(resultData: JsonObject): DeviceValues {
+        val p = deviceMap(resultData) ?: return DeviceValues()
         fun diff(a: String, b: String): Double? {
             val x = p.num("p$a"); val y = p.num("p$b")
             return if (x == null && y == null) null else (x ?: 0.0) - (y ?: 0.0)
         }
-        return diff(DEV_PURCHASED, DEV_EXPORT) to diff(DEV_BATT_CHARGE, DEV_BATT_DISCHARGE)
+        return DeviceValues(
+            gridPowerW = diff(DEV_PURCHASED, DEV_EXPORT),
+            batteryPowerW = diff(DEV_BATT_CHARGE, DEV_BATT_DISCHARGE),
+            batterySocPct = p.num("p$DEV_BATT_SOC")?.let(::toPercent),
+        )
     }
+
+    /** Ladestand kommt je nach Anlage als Anteil 0..1 oder in %. */
+    private fun toPercent(soc: Double): Double = (if (soc <= 1.0) soc * 100.0 else soc).coerceIn(0.0, 100.0)
 
     fun deviceMap(resultData: JsonObject): JsonObject? =
         (resultData["device_point_list"] as? JsonArray)?.firstNotNullOfOrNull { it.asPointMap() }
@@ -75,7 +91,7 @@ object RealtimeParser {
 
         fun first(ids: List<String>): Double? = ids.firstNotNullOfOrNull { plant.num("p$it") }
 
-        val soc = first(BATTERY_SOC)?.let { if (it <= 1.0) it * 100.0 else it }?.coerceIn(0.0, 100.0)
+        val soc = first(BATTERY_SOC)?.let(::toPercent)
         val grid = first(GRID_POWER)?.let { if (invertGridSign) -it else it }
 
         return PvValues(

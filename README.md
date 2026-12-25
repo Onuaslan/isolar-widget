@@ -43,7 +43,7 @@ Gateways: EU `https://gateway.isolarcloud.eu`, International `…isolarcloud.com
 Australien `augateway.isolarcloud.com`, Indien `…isolarcloud.in` (siehe `Region.kt`).
 
 Messpunkte (Anlagenebene, mit Fallbacks, siehe `RealtimeParser.kt`):
-PV-Leistung 83067 → 83033 → 83329 (W) · SoC 83252 → 83129 → 83334 · Netz 83549 → 83328 (W) · Tagesertrag 83022 → 83331 (Wh).
+PV-Leistung 83067 → 83033 → 83329 (W) · SoC 83252 → 83129 → 83334 → Gerät 13141 · Netz 83549 → 83328 (W) · Tagesertrag 83022 → 83331 (Wh).
 
 Echtzeitdaten aktualisiert Sungrow etwa alle 5 Minuten; der Hintergrund-Sync läuft alle 30 Minuten.
 

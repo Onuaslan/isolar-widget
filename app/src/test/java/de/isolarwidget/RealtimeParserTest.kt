@@ -30,6 +30,19 @@ class RealtimeParserTest {
         assertEquals(5.0, v.dailyYieldKwh!!, 0.001)
     }
 
+    private fun device(json: String) = RealtimeParser.parseDevice(Json.parseToJsonElement(json).jsonObject)
+
+    @Test
+    fun deviceDeliversBatterySocAsFallback() {
+        val d = device("""{"device_point_list":[{"device_point":{"p13141":"0.446","p13149":"300","p13121":"0","p13126":"1200","p13150":"0"}}]}""")
+        assertEquals(44.6, d.batterySocPct!!, 0.01)
+        assertEquals(300.0, d.gridPowerW!!, 0.01)
+        assertEquals(1200.0, d.batteryPowerW!!, 0.01)
+        assertEquals(72.0, device("""{"device_point_list":[{"p13141":"72"}]}""").batterySocPct!!, 0.01)
+        assertNull(device("""{"device_point_list":[{"p13141":"--"}]}""").batterySocPct)
+        assertNull(device("""{}""").batterySocPct)
+    }
+
     @Test
     fun invertsGridSign() {
         val v = parse("""{"device_point_list":[{"ps_id":"123","p83549":"300"}]}""", invert = true)

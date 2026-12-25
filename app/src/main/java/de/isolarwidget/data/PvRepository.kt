@@ -100,14 +100,18 @@ class PvRepository private constructor(context: Context) {
                     put("is_get_point_dict", "0")
                 }).unwrap().resultData()
                 val values = RealtimeParser.parse(data, plantId, false)
-                val (devGrid, devBatt) = deviceData(api, bearer, plantId)
-                val grid = (values.gridPowerW ?: devGrid)?.let { if (store.invertGridSign) -it else it }
+                val dev = deviceData(api, bearer, plantId)
+                val grid = (values.gridPowerW ?: dev.gridPowerW)?.let { if (store.invertGridSign) -it else it }
                 // Fallback Energiebilanz: PV + Netz = Haus + Batterie(laden)
-                val batt = devBatt ?: run {
+                val batt = dev.batteryPowerW ?: run {
                     val pv = values.pvPowerW; val load = values.loadPowerW
                     if (grid != null && pv != null && load != null) pv + grid - load else null
                 }
-                values.copy(gridPowerW = grid, batteryPowerW = batt)
+                values.copy(
+                    gridPowerW = grid,
+                    batteryPowerW = batt,
+                    batterySocPct = values.batterySocPct ?: dev.batterySocPct,
+                )
             }
         }
         val curve = if (result.isSuccess && plantId != null) loadCurve(plantId) else null
@@ -175,14 +179,14 @@ class PvRepository private constructor(context: Context) {
             if (dict) put("is_get_point_dict", "1")
         }).unwrap().resultData()
 
-    /** Netz- und Batterieleistung aus Gerätedaten; null-Werte, wenn nicht verfügbar. */
-    private suspend fun deviceData(api: IsolarApi, bearer: String, plantId: String): Pair<Double?, Double?> = runCatching {
+    /** Netz- und Batterieleistung sowie Ladestand aus Gerätedaten; null-Werte, wenn nicht verfügbar. */
+    private suspend fun deviceData(api: IsolarApi, bearer: String, plantId: String): RealtimeParser.DeviceValues = runCatching {
         val cachedKey = store.deviceKey
         val device = if (cachedKey != null) Device(cachedKey, store.deviceType, "")
         else pickDevice(devices(api, bearer, plantId))?.also { store.deviceKey = it.psKey; store.deviceType = it.type }
         device?.let { RealtimeParser.parseDevice(deviceRealtime(api, bearer, it, RealtimeParser.DEVICE_POINTS, false)) }
-            ?: (null to null)
-    }.onFailure { if (it is AuthException) throw it }.getOrElse { null to null }
+            ?: RealtimeParser.DeviceValues()
+    }.onFailure { if (it is AuthException) throw it }.getOrElse { RealtimeParser.DeviceValues() }
 
     /**
      * Diagnose: fragt alle bekannten Messpunkte ab und liefert die, für die die Anlage Werte hat,
