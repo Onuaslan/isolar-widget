@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import de.isolarwidget.logic.HeatPumpGate
 import de.isolarwidget.logic.NotifyConfig
 import de.isolarwidget.logic.NotifyState
 import de.isolarwidget.logic.Strictness
@@ -57,6 +58,8 @@ data class Settings(
     val liveNotification: Boolean = true,
     /** PV-Werte an WP Control (Wärmepumpe) schicken. */
     val heatPumpLink: Boolean = true,
+    /** Erst ab so viel PV-Überschuss (W) senden, siehe [HeatPumpGate]. */
+    val heatPumpMinSurplusW: Int = HeatPumpGate.DEFAULT_MIN_SURPLUS_W,
     val notify: NotifyConfig = NotifyConfig(),
     val ampelInWidget: Boolean = true,
     val ampelGreenW: Int = 1500,
@@ -85,7 +88,7 @@ class AppSettings(context: Context) {
         val n = transform(p.toSettings())
         p[LIVE] = n.liveMode
         p[LIVE_NOTIF] = n.liveNotification
-        p[HEAT_PUMP] = n.heatPumpLink
+        p[HEAT_PUMP] = n.heatPumpLink; p[HEAT_PUMP_W] = n.heatPumpMinSurplusW
         p[N_FULL] = n.notify.full; p[N_FULL_SOC] = n.notify.fullSoc
         p[N_LOW] = n.notify.low; p[N_LOW_SOC] = n.notify.lowSoc
         p[N_SURPLUS] = n.notify.surplus; p[N_SURPLUS_W] = n.notify.surplusW; p[N_SURPLUS_MIN] = n.notify.surplusMinutes
@@ -144,6 +147,7 @@ class AppSettings(context: Context) {
             liveMode = this[LIVE] ?: d.liveMode,
             liveNotification = this[LIVE_NOTIF] ?: d.liveNotification,
             heatPumpLink = this[HEAT_PUMP] ?: d.heatPumpLink,
+            heatPumpMinSurplusW = this[HEAT_PUMP_W] ?: d.heatPumpMinSurplusW,
             notify = NotifyConfig(
                 full = this[N_FULL] ?: d.notify.full, fullSoc = this[N_FULL_SOC] ?: d.notify.fullSoc,
                 low = this[N_LOW] ?: d.notify.low, lowSoc = this[N_LOW_SOC] ?: d.notify.lowSoc,
@@ -190,6 +194,7 @@ class AppSettings(context: Context) {
         private val LIVE = booleanPreferencesKey("live_mode")
         private val LIVE_NOTIF = booleanPreferencesKey("live_notification")
         private val HEAT_PUMP = booleanPreferencesKey("heat_pump_link")
+        private val HEAT_PUMP_W = intPreferencesKey("heat_pump_min_surplus_w")
         private val N_FULL = booleanPreferencesKey("n_full")
         private val N_FULL_SOC = intPreferencesKey("n_full_soc")
         private val N_LOW = booleanPreferencesKey("n_low")

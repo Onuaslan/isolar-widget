@@ -7,6 +7,7 @@ import de.isolarwidget.link.HeatPumpLink
 import de.isolarwidget.live.LiveService
 import de.isolarwidget.live.Notifier
 import de.isolarwidget.live.PvTileService
+import de.isolarwidget.logic.HeatPumpGate
 import de.isolarwidget.logic.NotifyRules
 import de.isolarwidget.logic.Surplus
 import de.isolarwidget.settings.AppSettings
@@ -35,7 +36,9 @@ object SyncRunner {
             // Werte auch an WP Control (Wärmepumpe) geben: PV-Überschuss → Warmwasser
             ok = repo.sync().onSuccess {
                 // Im Minutentakt des Heimnetz-Modus nur bei jeder Cloud-Runde (etwa alle 5 min) senden, dann aber mit Live-Werten
-                if (repo.lastSyncUsedCloud && settings.current().heatPumpLink) HeatPumpLink.send(app, it)
+                val cfg = settings.current()
+                // Erst bei genug Überschuss und Akku ab 20 %, vorher bekommt WP Control nichts
+                if (repo.lastSyncUsedCloud && cfg.heatPumpLink && HeatPumpGate.maySend(it, cfg.heatPumpMinSurplusW)) HeatPumpLink.send(app, it)
             }.isSuccess
         } finally {
             repo.cache.setSyncing(false)
