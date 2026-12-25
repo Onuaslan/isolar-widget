@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -21,6 +23,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,12 +31,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import de.isolarwidget.logic.HeatPumpGate
 import de.isolarwidget.logic.Tariff
 import de.isolarwidget.settings.Accent
 import de.isolarwidget.settings.InfoLine
@@ -80,6 +91,39 @@ private fun <T> SettingChoice(label: String, value: T, options: List<T>, text: (
     }
 }
 
+/** Zeile mit frei wählbarer Leistung rechts. Leer oder 0 wird nicht übernommen, beim Verlassen steht wieder der letzte Wert da. */
+@Composable
+private fun SettingWatts(label: String, value: Int, onValue: (Int) -> Unit, enabled: Boolean) {
+    var text by remember { mutableStateOf(value.toString()) }
+    var focused by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    // Während des Tippens nicht vom (verzögert) gespeicherten Wert überschreiben lassen
+    LaunchedEffect(value, focused) { if (!focused) text = value.toString() }
+    HorizontalDivider(color = Pv.CardBorder)
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = TextStyle(color = Pv.Sub, fontSize = 16.sp), modifier = Modifier.weight(1f))
+        Row(
+            Modifier.border(1.dp, if (enabled) Pv.Turquoise else Pv.CardBorder, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicTextField(
+                value = text,
+                onValueChange = { v ->
+                    text = v.filter { it in '0'..'9' }.take(5)
+                    text.toIntOrNull()?.takeIf { it > 0 }?.let(onValue)
+                },
+                enabled = enabled, singleLine = true,
+                textStyle = TextStyle(color = if (enabled) Pv.Text else Pv.Sub, fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End),
+                cursorBrush = SolidColor(Pv.Turquoise),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+                modifier = Modifier.width(52.dp).onFocusChanged { focused = it.isFocused }.semantics { contentDescription = "$label in Watt" },
+            )
+            Text(" W", style = TextStyle(color = Pv.Sub, fontSize = 16.sp))
+        }
+    }
+}
+
 private fun kw(w: Int) = String.format(Locale.GERMANY, "%.1f kW", w / 1000.0)
 
 // ---------------- Benachrichtigungen ----------------
@@ -122,12 +166,21 @@ fun WpControlCard(cfg: Settings, installed: Boolean, update: ((Settings) -> Sett
             "PV-Werte an WP Control senden", cfg.heatPumpLink, { v -> update { it.copy(heatPumpLink = v) } },
             divider = false, sub = "für „PV-Überschuss → Warmwasser“",
         )
+        SettingWatts("Senden ab Überschuss", cfg.heatPumpMinSurplusW, { v -> update { it.copy(heatPumpMinSurplusW = v) } }, cfg.heatPumpLink)
+        HorizontalDivider(color = Pv.CardBorder)
+        Row(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
+            Text("Akku mindestens", style = TextStyle(color = Pv.Sub, fontSize = 16.sp), modifier = Modifier.weight(1f))
+            Text(
+                "${HeatPumpGate.MIN_SOC_PCT.toInt()} %",
+                style = TextStyle(color = if (cfg.heatPumpLink) Pv.Text else Pv.Sub, fontSize = 16.sp, fontWeight = FontWeight.Bold),
+            )
+        }
         Text(
             if (installed) "● WP Control ist installiert" else "● WP Control ist nicht installiert",
             style = TextStyle(color = if (installed) Pv.Green else Pv.Sub, fontSize = 13.sp), modifier = Modifier.padding(top = 4.dp),
         )
         Text(
-            "Nach jedem Abruf bekommt WP Control Netz, Batterie, PV-Leistung und Ladestand. Ob Warmwasser startet, " +
+            "WP Control bekommt erst Werte, wenn beides erfüllt ist, vorher nichts. Ob Warmwasser startet, " +
                 "stellst du in WP Control ein. Aus = PV Control schickt nichts mehr.",
             style = TextStyle(color = Pv.Sub, fontSize = 13.sp), modifier = Modifier.padding(top = 6.dp),
         )
