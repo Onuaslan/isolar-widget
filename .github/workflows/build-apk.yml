@@ -29,6 +29,10 @@ jobs:
       - name: Unit-Tests
         run: gradle :app:testDebugUnitTest --no-daemon --tests 'de.isolarwidget.RealtimeParserTest' --tests 'de.isolarwidget.LogicTest' --tests 'de.isolarwidget.SunForecastTest' --tests 'de.isolarwidget.AuthedCallTest' --tests 'de.isolarwidget.HeatPumpGateTest'
 
+      # Vertrag mit WP Control (Aktionsnamen, Pakete). Robolectric lädt Android-Jars nach
+      - name: Signal an WP Control prüfen
+        run: gradle :app:testDebugUnitTest --no-daemon --tests 'de.isolarwidget.HeatPumpLinkTest'
+
       # Grafik-Vorschau (Robolectric lädt dafür Android-Jars nach) – darf den APK-Build nicht blockieren
       - name: Grafik-Vorschau rendern
         continue-on-error: true
