@@ -50,7 +50,7 @@ fun HomeModeCard(a: HomeAccess, onEdit: (HomeAccess) -> Unit, onEnable: (Boolean
     CardTitle("Zu Hause direkt auslesen")
     SettingSwitch(
         "Direkt vom Wechselrichter", a.enabled, { on -> if (!on || a.pin != null) onEnable(on) else onTest() },
-        divider = false, sub = "Nur im WLAN zu Hause, unterwegs Cloud",
+        divider = false, sub = "Im WLAN zu Hause und unterwegs über VPN, sonst Cloud",
     )
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(a.host, { onEdit(a.copy(host = it)) }, label = { Text("Adresse des Moduls") }, singleLine = true,

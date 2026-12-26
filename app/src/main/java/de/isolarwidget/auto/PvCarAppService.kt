@@ -1,8 +1,8 @@
 package de.isolarwidget.auto
 
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
-import androidx.annotation.DrawableRes
 import androidx.car.app.CarAppService
 import androidx.car.app.CarContext
 import androidx.car.app.CarToast
@@ -23,15 +23,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import de.isolarwidget.R
-import de.isolarwidget.data.cache.PvCache
+import de.isolarwidget.data.PvRepository
 import de.isolarwidget.data.cache.PvSnapshot
-import de.isolarwidget.ui.Format
-import de.isolarwidget.worker.SyncScheduler
+import de.isolarwidget.data.cache.SyncStatus
+import de.isolarwidget.worker.SyncRunner
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 
 /**
- * Android Auto (Kategorie IoT): zeigt nur Werte aus dem lokalen Cache, keine Einrichtung im Auto.
+ * Android Auto (Kategorie IoT): zeigt Werte aus dem Cache und holt neue, solange die Ansicht offen ist. Keine Einrichtung im Auto.
  * Erlaubt sind laut Google-Vorgaben nur Vorlagen (Templates), keine Diagramme oder Animationen.
  */
 class PvCarAppService : CarAppService() {
@@ -53,81 +53,85 @@ class PvSession : Session() {
 
 class PvCarScreen(context: CarContext) : Screen(context) {
     private var snap: PvSnapshot? = null
+    private val repo = PvRepository.get(context)
 
     init {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                PvCache(carContext).snapshot.collect { snap = it; invalidate() }
+                launch { repo.cache.snapshot.collect { snap = it; invalidate() } }
+                // Solange die Ansicht im Auto offen ist: beim Öffnen und danach im Takt direkt holen, ohne Umweg über WorkManager
+                var opening = true
+                while (repo.isConfigured) {
+                    val wait = CarView.waitMs(repo.cache.current(), System.currentTimeMillis(), opening)
+                    // Mindestabstand, falls ein Abruf seinen Zeitpunkt nicht speichern konnte
+                    delay(if (opening) wait else wait.coerceAtLeast(10_000L))
+                    opening = false
+                    SyncRunner.start(carContext).join()
+                }
             }
         }
     }
 
-    override fun onGetTemplate(): Template {
-        val s = snap
-        val v = s?.values
-        if (s == null || v == null) {
-            return MessageTemplate.Builder(
-                if (s == null) "Lade Werte…" else "Noch keine Daten. Bitte PV Control am Handy einrichten.",
-            ).setTitle("PV Control").setHeaderAction(Action.APP_ICON).build()
-        }
-
-        val grid = v.gridPowerW
-        val bat = v.batteryPowerW
-        val batText = when {
-            bat == null -> "Akku"
-            bat > 20 -> "Akku · lädt ${Format.power(bat)}"
-            bat < -20 -> "Akku · entlädt ${Format.power(-bat)}"
-            else -> "Akku"
-        }
-        val items = ItemList.Builder()
-            .addItem(item(Format.power(v.pvPowerW), "PV-Leistung", R.drawable.ic_car_sun, YELLOW))
-            .addItem(item(Format.power(v.loadPowerW), "Hausverbrauch", R.drawable.ic_car_home, TURQUOISE))
-            .addItem(item(Format.percent(v.batterySocPct), batText, R.drawable.ic_car_battery, SALMON))
-            .addItem(
-                item(
-                    Format.power(grid?.let { abs(it) }),
-                    when { grid == null -> "Netz"; grid < 0 -> "Einspeisung"; grid > 0 -> "Netzbezug"; else -> "Netz" },
-                    R.drawable.ic_car_grid, GREY,
-                ),
-            )
-            .addItem(item("${Format.number(v.dailyYieldKwh)} kWh", "Ertrag heute", R.drawable.ic_car_yield, ORANGE))
-            .addItem(item("${Format.number(v.consumptionTodayKwh)} kWh", "Verbrauch heute", R.drawable.ic_car_clock, TURQUOISE))
-            .addItem(item("${Format.number(v.feedInTodayKwh)} kWh", "Eingespeist heute", R.drawable.ic_car_up, YELLOW))
-            .addItem(item("${Format.number(v.gridBuyTodayKwh)} kWh", "Bezogen heute", R.drawable.ic_car_down, GREY))
-            .build()
-
-        val refresh = Action.Builder()
-            .setTitle(if (s.syncing) "Aktualisiere…" else "Aktualisieren")
-            .setOnClickListener {
-                SyncScheduler.syncNow(carContext)
-                CarToast.makeText(carContext, "Werte werden aktualisiert", CarToast.LENGTH_SHORT).show()
+    private fun refresh() {
+        CarToast.makeText(carContext, "Werte werden aktualisiert", CarToast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            SyncRunner.start(carContext).join()
+            if (repo.cache.current().status != SyncStatus.OK) {
+                CarToast.makeText(carContext, "Aktualisieren hat nicht geklappt", CarToast.LENGTH_LONG).show()
             }
-            .build()
-
-        @Suppress("DEPRECATION")
-        return GridTemplate.Builder()
-            .setSingleList(items)
-            .setTitle("PV Control · ${Format.stand(s)}")
-            .setHeaderAction(Action.APP_ICON)
-            .setActionStrip(ActionStrip.Builder().addAction(refresh).build())
-            .build()
+        }
     }
 
-    private fun item(value: String, label: String, @DrawableRes icon: Int, color: CarColor): GridItem =
-        GridItem.Builder()
-            .setTitle(value)
-            .setText(label)
-            .setImage(
-                CarIcon.Builder(IconCompat.createWithResource(carContext, icon)).setTint(color).build(),
-                GridItem.IMAGE_TYPE_ICON,
-            )
-            .build()
-
-    private companion object {
-        val YELLOW: CarColor = CarColor.createCustom(0xFFF4C45C.toInt(), 0xFFF4C45C.toInt())
-        val ORANGE: CarColor = CarColor.createCustom(0xFFF4A24C.toInt(), 0xFFF4A24C.toInt())
-        val TURQUOISE: CarColor = CarColor.createCustom(0xFF3FA88F.toInt(), 0xFF86D8C3.toInt())
-        val SALMON: CarColor = CarColor.createCustom(0xFFD9674D.toInt(), 0xFFF08B74.toInt())
-        val GREY: CarColor = CarColor.createCustom(0xFF6E7B7E.toInt(), 0xFFC9D3D5.toInt())
-    }
+    override fun onGetTemplate(): Template = pvTemplate(carContext, snap, repo.isConfigured, ::refresh)
 }
+
+/** Baut die Ansicht aus [CarView]; getrennt vom Bildschirm, damit sie ohne Auto prüfbar ist. */
+internal fun pvTemplate(context: Context, s: PvSnapshot?, configured: Boolean, onRefresh: () -> Unit): Template {
+    if (s?.values == null) {
+        return MessageTemplate.Builder(CarView.emptyText(s, configured))
+            .setTitle(CarView.TITLE).setHeaderAction(Action.APP_ICON).build()
+    }
+    val items = ItemList.Builder()
+    CarView.tiles(s).forEach { items.addItem(item(context, it)) }
+
+    @Suppress("DEPRECATION")
+    return GridTemplate.Builder()
+        .setSingleList(items.build())
+        .setTitle(CarView.TITLE)
+        .setHeaderAction(Action.APP_ICON)
+        .setActionStrip(
+            ActionStrip.Builder()
+                .addAction(Action.Builder().setTitle("Aktualisieren").setOnClickListener(onRefresh).build())
+                .build(),
+        )
+        .build()
+}
+
+private fun item(context: Context, tile: CarView.Tile): GridItem {
+    val (icon, color) = look(tile.kind)
+    return GridItem.Builder()
+        .setTitle(tile.kind.title)
+        .setText(tile.text)
+        .setImage(
+            CarIcon.Builder(IconCompat.createWithResource(context, icon)).setTint(color).build(),
+            GridItem.IMAGE_TYPE_ICON,
+        )
+        .build()
+}
+
+private fun look(kind: CarView.Kind): Pair<Int, CarColor> = when (kind) {
+    CarView.Kind.PV -> R.drawable.ic_car_sun to YELLOW
+    CarView.Kind.HAUS -> R.drawable.ic_car_home to TURQUOISE
+    CarView.Kind.AKKU -> R.drawable.ic_car_battery to SALMON
+    CarView.Kind.NETZ -> R.drawable.ic_car_grid to GREY
+    CarView.Kind.ERTRAG -> R.drawable.ic_car_yield to ORANGE
+    CarView.Kind.VERBRAUCH -> R.drawable.ic_car_home to TURQUOISE
+    CarView.Kind.NETZ_HEUTE -> R.drawable.ic_car_updown to YELLOW
+    CarView.Kind.STAND -> R.drawable.ic_car_clock to TURQUOISE
+}
+
+private val YELLOW: CarColor = CarColor.createCustom(0xFFF4C45C.toInt(), 0xFFF4C45C.toInt())
+private val ORANGE: CarColor = CarColor.createCustom(0xFFF4A24C.toInt(), 0xFFF4A24C.toInt())
+private val TURQUOISE: CarColor = CarColor.createCustom(0xFF3FA88F.toInt(), 0xFF86D8C3.toInt())
+private val SALMON: CarColor = CarColor.createCustom(0xFFD9674D.toInt(), 0xFFF08B74.toInt())
+private val GREY: CarColor = CarColor.createCustom(0xFF6E7B7E.toInt(), 0xFFC9D3D5.toInt())
