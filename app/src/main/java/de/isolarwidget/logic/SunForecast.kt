@@ -25,6 +25,8 @@ data class DayForecast(
     val codes: List<Int?>? = null,
     /** Schwelle (W/m²) für die Wasch-Chance, passend zur Anlage und Einstellung. */
     val thresholdW: Double? = null,
+    /** Erwarteter Ertrag mit Spanne aus mehreren Wettermodellen, null solange die Anlage nicht gelernt ist. */
+    val range: YieldRange? = null,
 )
 
 /** Ein 2-Stunden-Block zum Waschen: Beginn (volle Stunde), Chance und der zusammenhängend gute Bereich. */
@@ -73,12 +75,19 @@ object SunForecast {
      * Ertrag ÷ Einstrahlung. Trübe Tage (< 0,3 kWh/m²) zählen nicht, dort ist das Verhältnis zu unsicher.
      */
     fun learnFactor(sunByDay: Map<LocalDate, Double>, yieldByDay: Map<LocalDate, Double?>): Double? {
-        val ratios = sunByDay.mapNotNull { (d, sun) ->
-            val y = yieldByDay[d] ?: return@mapNotNull null
-            if (sun < 0.3 || y <= 0.0) null else y / sun
-        }
+        val ratios = learnRatios(sunByDay, yieldByDay).map { it.second }
         return if (ratios.size < MIN_LEARN_DAYS) null else median(ratios)
     }
+
+    /** Unter dieser Einstrahlung (kWh/m²) ist das Verhältnis zum Ertrag zu unsicher zum Lernen. */
+    const val MIN_LEARN_SUN = 0.3
+
+    /** Einstrahlung und Ertrag ÷ Einstrahlung je brauchbarem Tag. */
+    fun learnRatios(sunByDay: Map<LocalDate, Double>, yieldByDay: Map<LocalDate, Double?>): List<Pair<Double, Double>> =
+        sunByDay.mapNotNull { (d, sun) ->
+            val y = yieldByDay[d] ?: return@mapNotNull null
+            if (sun < MIN_LEARN_SUN || y <= 0.0) null else sun to y / sun
+        }
 
     /** Üblicher Tagesverbrauch (Median der letzten Tage), null wenn unbekannt. */
     fun typicalConsumption(consumption: List<Double?>): Double? =
@@ -138,6 +147,12 @@ object SunForecast {
         return acc.filter { it.key !in bad && it.value.size == 2 }.mapValues { it.value.average() }
     }
 
+    /** Dasselbe aus fertigen Stundenwerten (Index = Beginn der Stunde), null bei Lücken. */
+    fun windowMean(date: LocalDate, hourlyW: List<Double?>, zone: ZoneId = ZoneId.systemDefault()): Double? {
+        val h = windowStartHour(date, zone)
+        return ((hourlyW[h] ?: return null) + (hourlyW[h + 1] ?: return null)) / 2
+    }
+
     /** Leistung (kW), die für einen Waschgang da sein soll. */
     fun needKw(strictness: Strictness): Double =
         when (strictness) { Strictness.LOCKER -> 1.0; Strictness.NORMAL -> 1.5; Strictness.STRENG -> 2.0 }
@@ -182,6 +197,9 @@ object SunForecast {
 
     /** Darunter (W/m², Mittel der restlichen Stunden) kommt heute keine nutzbare Sonne mehr → auf morgen zeigen. */
     const val NO_SUN_W = 50.0
+
+    /** Darunter (W/m²) ist es praktisch dunkel. */
+    private const val DARK_W = 5.0
 
     /**
      * Open-Meteo-Stundenwerte (Zeitstempel = Ende der Stunde) → je Tag 24 Werte, Index = Beginn der Stunde.
@@ -260,6 +278,12 @@ object SunForecast {
     private fun sunLeft(d: DayForecast, hour: Int): Boolean {
         val rest = d.hourlyW?.drop(hour)?.filterNotNull().orEmpty()
         return rest.isNotEmpty() && rest.max() >= NO_SUN_W
+    }
+
+    /** Ist die Sonne für heute durch? Trübe Tage gelten erst als vorbei, wenn auch die Helligkeit weg ist. */
+    fun isOver(d: DayForecast, now: LocalDateTime): Boolean {
+        val h = d.hourlyW ?: return false
+        return now.hour >= 12 && h.drop(now.hour).filterNotNull().none { it >= DARK_W }
     }
 
     /**
