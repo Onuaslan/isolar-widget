@@ -34,8 +34,11 @@ import javax.net.ssl.X509TrustManager
 
 /** Fehler mit Text für die Oberfläche. */
 sealed class HomeException(message: String) : Exception(message) {
-    class NoWifi : HomeException("Das Handy ist nicht im WLAN zu Hause.")
-    class Unreachable : HomeException("Das Modul antwortet nicht. Stimmt die Adresse, und ist seine Webseite im Browser geschlossen?")
+    class NoRoute : HomeException("Weder zu Hause noch VPN aktiv.")
+    class Unreachable(viaVpn: Boolean = false) : HomeException(
+        (if (viaVpn) "VPN aktiv, Modul antwortet nicht." else "Das Modul antwortet nicht.") +
+            " Stimmt die Adresse, und ist seine Webseite im Browser geschlossen?",
+    )
     class Login(detail: String) : HomeException("Das Modul hat die Anmeldung abgelehnt. Bitte Benutzer und Passwort prüfen. ($detail)")
     class Certificate : HomeException("Das Gerät unter dieser Adresse ist ein anderes als beim letzten Test. Bitte die Verbindung zu Hause neu testen.")
     class Protocol(detail: String) : HomeException("Das Modul antwortet anders als erwartet: $detail")

@@ -14,6 +14,11 @@ import de.isolarwidget.logic.NotifyRules
 import de.isolarwidget.logic.Surplus
 import de.isolarwidget.settings.AppSettings
 import de.isolarwidget.ui.widget.Widgets
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.LocalDateTime
@@ -21,10 +26,19 @@ import java.time.LocalDateTime
 /**
  * Ein kompletter Abruf: Werte holen → Widgets, Kachel und Daueranzeige neu zeichnen →
  * Hinweise prüfen → fehlende Tage für die Historie nachladen → nächsten Abruf planen.
- * Wird von WorkManager und vom Live-Modus benutzt; nie zwei gleichzeitig.
+ * Wird von WorkManager, vom Live-Modus und von Android Auto benutzt; nie zwei gleichzeitig.
  */
 object SyncRunner {
     private val mutex = Mutex()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** Abruf, der auch dann sauber zu Ende läuft, wenn die Ansicht dahinter (z. B. im Auto) geschlossen wird. */
+    fun start(context: Context): Job {
+        val app = context.applicationContext
+        return scope.launch {
+            runCatching { run(app) }.onFailure { android.util.Log.w("SyncRunner", "Abruf abgebrochen", it) }
+        }
+    }
 
     /** Nie gleichzeitig mit einem Abruf: Das Modul im Heimnetz erlaubt oft nur eine Verbindung. */
     suspend fun <T> exclusive(block: suspend () -> T): T = mutex.withLock { block() }

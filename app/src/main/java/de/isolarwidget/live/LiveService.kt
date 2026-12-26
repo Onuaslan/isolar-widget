@@ -109,7 +109,7 @@ class LiveService : Service() {
 
         /**
          * Takt: 5 min, solange die Anlage erzeugt; sonst 15 min; nachts (22–5 Uhr) 30 min.
-         * Sungrow erneuert die Cloud-Werte nur etwa alle 5 Minuten, öfter bringt nichts. Kommen die Werte zu Hause direkt vom
+         * Sungrow erneuert die Cloud-Werte nur etwa alle 5 Minuten, öfter bringt nichts. Kommen die Werte direkt vom
          * Modul, ist es bei eingeschaltetem Bildschirm ([screenOn]) 1 min; bei ausgeschaltetem bleibt der Takt, das schont den Akku.
          */
         fun intervalMs(s: PvSnapshot, now: LocalTime = LocalTime.now(), screenOn: Boolean = false): Long {
