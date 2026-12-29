@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -35,6 +36,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,11 +68,15 @@ fun AppHeader(snap: PvSnapshot, plantName: String?, staleMin: Int = 45, offlineM
                 fresh == de.isolarwidget.logic.Freshness.ALT -> "Stand $t · alt" to Pv.Yellow
                 else -> Format.stand(snap) to if (snap.values?.fromHome == true) Pv.Turquoise else Pv.Sub
             }
-            Text(
-                listOfNotNull(plantName ?: "Mein Zuhause", stand).joinToString(" · "),
-                style = TextStyle(color = color, fontSize = 15.sp),
-                maxLines = 1,
-            )
+            val style = TextStyle(color = color, fontSize = 15.sp)
+            val name = plantName ?: "Mein Zuhause"
+            BoxWithConstraints {
+                val measurer = rememberTextMeasurer()
+                val oneLine = "$name · $stand"
+                // Die Uhrzeit muss immer ganz zu sehen sein: Passt sie nicht neben den Namen, bekommt sie eine eigene Zeile
+                if (measurer.width(oneLine, style) <= constraints.maxWidth) Text(oneLine, style = style, maxLines = 1)
+                else Column { FitText(name, style); FitText(stand, style) }
+            }
         }
     }
 }
@@ -110,9 +116,9 @@ fun HeroCard(snap: PvSnapshot, onRefresh: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Canvas(Modifier.size(30.dp)) { if (mode.sun) drawSunIcon(mode.color) else drawDot(mode.color) }
             Spacer(Modifier.width(12.dp))
-            Text(
-                mode.label, style = TextStyle(color = Pv.Text, fontSize = 34.sp, fontWeight = FontWeight.Bold),
-                modifier = Modifier.weight(1f), maxLines = 1,
+            FitText(
+                mode.label, TextStyle(color = Pv.Text, fontSize = 34.sp, fontWeight = FontWeight.Bold),
+                Modifier.weight(1f).padding(end = 8.dp),
             )
             Box(
                 Modifier.size(52.dp).clip(CircleShape).background(Pv.RefreshBg).clickable(onClick = onRefresh),
@@ -132,20 +138,22 @@ fun HeroCard(snap: PvSnapshot, onRefresh: () -> Unit) {
 @Composable
 private fun RowScope.ValueTile(label: String, color: Color, number: String, unit: String) {
     Column(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(Pv.TileInHero).padding(12.dp)) {
-        Text(label, style = TextStyle(color = color, fontSize = 14.sp), maxLines = 1)
+        FitText(label, TextStyle(color = color, fontSize = 14.sp))
         Spacer(Modifier.height(6.dp))
         NumberWithUnit(number, unit, 24.sp)
     }
 }
 
 @Composable
-private fun NumberWithUnit(number: String, unit: String, size: TextUnit, color: Color = Pv.Text, unitColor: Color = Pv.Sub) {
+private fun NumberWithUnit(number: String, unit: String, size: TextUnit, color: Color = Pv.Text, unitColor: Color = Pv.Sub) = BoxWithConstraints {
+    val measurer = rememberTextMeasurer()
+    val big = TextStyle(color = color, fontSize = size, fontWeight = FontWeight.Bold)
+    val small = TextStyle(color = unitColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    // Zahl und Einheit gemeinsam verkleinern: Eine Zahl ohne „kWh“ wäre nicht zu verstehen
+    val scale = fitScale { measurer.width(number, big.scaled(it)) + measurer.width(" $unit", small.scaled(it)) <= constraints.maxWidth }
     Row(verticalAlignment = Alignment.Bottom) {
-        Text(number, style = TextStyle(color = color, fontSize = size, fontWeight = FontWeight.Bold), maxLines = 1)
-        Text(
-            " $unit", style = TextStyle(color = unitColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-            maxLines = 1, modifier = Modifier.padding(bottom = 3.dp),
-        )
+        Text(number, style = big.scaled(scale), maxLines = 1, softWrap = false)
+        Text(" $unit", style = small.scaled(scale), maxLines = 1, softWrap = false, modifier = Modifier.padding(bottom = 3.dp))
     }
 }
 
@@ -177,7 +185,7 @@ private fun RowScope.DayTile(label: String, number: String, unit: String, highli
     val shape = RoundedCornerShape(20.dp)
     val bg = if (highlighted) Modifier.background(Pv.gradient, shape) else Modifier.background(Pv.Tile, shape)
     Column(Modifier.weight(1f).height(84.dp).clip(shape).then(bg).padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = TextStyle(color = if (highlighted) Color(0xFF1B2A28) else Pv.Sub, fontSize = 13.sp), maxLines = 1)
+        FitText(label, TextStyle(color = if (highlighted) Color(0xFF1B2A28) else Pv.Sub, fontSize = 13.sp))
         NumberWithUnit(
             number, unit, 20.sp,
             color = if (highlighted) Pv.OnGradient else Pv.Text,

@@ -110,4 +110,19 @@ class WidgetLiveCheckPreviewTest {
     }
     @Test fun wpControlCard() = wpCard("app_wp_control.png", ThemeMode.DUNKEL, wpCheck(2300.0, true), wpCheck(900.0, false))
     @Test fun wpControlCardLight() = wpCard("app_wp_control_aus_hell.png", ThemeMode.HELL, wpCheck(900.0, false), null)
+
+    // Kopf, „Gerade“ und Kacheln bei verschiedenen Schriftgrößen, wie auf dem Handy des Nutzers (360 dp breit)
+    private fun top(name: String, fontScale: Float) {
+        org.robolectric.RuntimeEnvironment.setFontScale(fontScale)
+        val v = PvValues(0.0, 41.0, 0.0, 14.0, loadPowerW = 650.0, batteryPowerW = -650.0, consumptionTodayKwh = 18.91, measuredAtMs = at)
+        val s = PvSnapshot(v, at, at, SyncStatus.OK, null, false)
+        render(name, ThemeMode.DUNKEL) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                de.isolarwidget.ui.AppHeader(s, "Anlage Mustermann"); HeroCard(s) {}; DayTiles(v)
+            }
+        }
+    }
+    @Test @Config(qualifiers = "w360dp-h600dp-xhdpi") fun fontNormal() = top("app_schrift_normal.png", 1f)
+    @Test @Config(qualifiers = "w360dp-h600dp-xhdpi") fun fontLarge() = top("app_schrift_gross.png", 1.3f)
+    @Test @Config(qualifiers = "w360dp-h700dp-xhdpi") fun fontHuge() = top("app_schrift_riesig.png", 2f)
 }
