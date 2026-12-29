@@ -11,7 +11,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 
 /** Größter Faktor (höchstens 1), mit dem [fits] gilt; bei sehr großer Systemschrift nie kleiner als [min]. */
-internal fun fitScale(min: Float = 0.5f, fits: (Float) -> Boolean): Float {
+internal fun fitScale(min: Float = 0.3f, fits: (Float) -> Boolean): Float {
     var scale = 1f
     while (scale > min && !fits(scale)) scale -= 0.04f
     return scale.coerceAtLeast(min)
