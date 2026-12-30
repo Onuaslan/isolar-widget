@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import de.isolarwidget.logic.HeatPumpCheck
 import de.isolarwidget.logic.HeatPumpGate
+import de.isolarwidget.logic.SyncPause
 import de.isolarwidget.logic.NotifyConfig
 import de.isolarwidget.logic.NotifyState
 import de.isolarwidget.logic.Strictness
@@ -116,6 +117,11 @@ class AppSettings(context: Context) {
         if (c.sent) it[HP_SENT] = c.atMs
     }
 
+    /** Letzte Zeit am Tag ohne neue Werte, für die WP-Control-Karte. */
+    val syncPause: Flow<SyncPause?> = store.data.map { it[SYNC_PAUSE]?.let(SyncPause::decode) }
+
+    suspend fun saveSyncPause(p: SyncPause) = store.edit { it[SYNC_PAUSE] = p.encode() }
+
     // ---------- Zustand der Hinweise ----------
 
     suspend fun notifyState(): NotifyState = store.data.first().let { p ->
@@ -207,6 +213,7 @@ class AppSettings(context: Context) {
         private val HEAT_PUMP = booleanPreferencesKey("heat_pump_link")
         private val HP_CHECK = stringPreferencesKey("heat_pump_check")
         private val HP_SENT = longPreferencesKey("heat_pump_sent_ms")
+        private val SYNC_PAUSE = stringPreferencesKey("sync_pause")
         private val HEAT_PUMP_W = intPreferencesKey("heat_pump_min_surplus_w")
         private val N_FULL = booleanPreferencesKey("n_full")
         private val N_FULL_SOC = intPreferencesKey("n_full_soc")

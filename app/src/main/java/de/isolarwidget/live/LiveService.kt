@@ -173,6 +173,8 @@ class LiveService : Service() {
 /** Wecker des Live-Modus: Abruf über den laufenden Dienst, sonst über WorkManager. */
 class LiveAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // Ersatz-Wecker zuerst: Bricht das System den Abruf ab, bevor er den nächsten plant, bliebe es sonst still
+        if (PvRepository.get(context).isConfigured) LiveService.scheduleNext(context, 15 * 60_000L)
         if (LiveService.running) {
             runCatching { context.startService(Intent(context, LiveService::class.java).setAction(LiveService.ACTION_SYNC)) }
                 .onFailure { SyncScheduler.syncNow(context) }

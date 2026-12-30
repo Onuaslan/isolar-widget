@@ -14,6 +14,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -159,7 +161,10 @@ fun NotificationsCard(cfg: Settings, update: ((Settings) -> Settings) -> Unit) {
 // ---------------- WP Control ----------------
 
 @Composable
-fun WpControlCard(cfg: Settings, status: HeatPumpStatus, update: ((Settings) -> Settings) -> Unit) {
+fun WpControlCard(
+    cfg: Settings, status: HeatPumpStatus, backgroundAllowed: Boolean, pauseText: String?, allowBackground: () -> Unit,
+    update: ((Settings) -> Settings) -> Unit,
+) {
     PvCard {
         CardTitle("WP Control (Wärmepumpe)")
         Spacer8()
@@ -177,6 +182,7 @@ fun WpControlCard(cfg: Settings, status: HeatPumpStatus, update: ((Settings) -> 
             )
         }
         HeatPumpStatusBox(status)
+        if (cfg.heatPumpLink) BackgroundBoxes(backgroundAllowed, pauseText, allowBackground)
     }
 }
 
@@ -187,10 +193,33 @@ private fun HeatPumpStatusBox(status: HeatPumpStatus) {
         HeatPumpStatus.Kind.BLOCKED -> Pv.Yellow
         HeatPumpStatus.Kind.NEUTRAL -> Pv.Sub
     }
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp).border(1.dp, color, RoundedCornerShape(14.dp)).padding(12.dp)) {
-        Text("● ${status.title}", style = TextStyle(color = color, fontSize = 15.sp, fontWeight = FontWeight.Bold))
-        status.lines.forEach { Text(it, style = TextStyle(color = Pv.Text, fontSize = 14.sp), modifier = Modifier.padding(top = 3.dp)) }
+    InfoBox("● ${status.title}", color, status.lines)
+}
+
+@Composable
+private fun InfoBox(title: String, color: androidx.compose.ui.graphics.Color, lines: List<String>, top: Int = 4, extra: @Composable () -> Unit = {}) {
+    Column(Modifier.fillMaxWidth().padding(top = top.dp).border(1.dp, color, RoundedCornerShape(14.dp)).padding(12.dp)) {
+        Text(title, style = TextStyle(color = color, fontSize = 15.sp, fontWeight = FontWeight.Bold))
+        lines.forEach { Text(it, style = TextStyle(color = Pv.Text, fontSize = 14.sp), modifier = Modifier.padding(top = 3.dp)) }
+        extra()
     }
+}
+
+/** Darf die App im Hintergrund arbeiten, und kamen heute durchgehend Werte an? */
+@Composable
+private fun BackgroundBoxes(allowed: Boolean, pauseText: String?, allow: () -> Unit) {
+    if (!allowed) InfoBox("● Hintergrund eingeschränkt", Pv.Yellow, listOf("Bei ausgeschaltetem Bildschirm kann das Signal zu spät kommen."), top = 10) {
+        Button(
+            onClick = allow, modifier = Modifier.padding(top = 8.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Pv.Turquoise, contentColor = androidx.compose.ui.graphics.Color(0xFF10201D)),
+        ) { Text("Hintergrund erlauben", fontWeight = FontWeight.Bold) }
+        Text(
+            "In der Liste PV Control antippen und „Nicht zulassen“ (nicht optimieren) wählen.",
+            style = TextStyle(color = Pv.Sub, fontSize = 13.sp), modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+    if (pauseText != null) InfoBox("● Abruf hat pausiert", Pv.Yellow, listOf(pauseText), top = 10)
+    else if (allowed) InfoBox("Hintergrund erlaubt", Pv.Sub, listOf("Heute keine Pause beim Abrufen"), top = 10)
 }
 
 @Composable

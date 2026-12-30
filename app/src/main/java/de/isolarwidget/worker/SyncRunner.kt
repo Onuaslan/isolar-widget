@@ -12,6 +12,7 @@ import de.isolarwidget.logic.HeatPumpCheck
 import de.isolarwidget.logic.HeatPumpGate
 import de.isolarwidget.logic.NotifyRules
 import de.isolarwidget.logic.Surplus
+import de.isolarwidget.logic.SyncPause
 import de.isolarwidget.settings.AppSettings
 import de.isolarwidget.ui.widget.Widgets
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +60,7 @@ object SyncRunner {
         val repo = PvRepository.get(app)
         val settings = AppSettings.get(app)
         var ok = false
+        val before = repo.cache.current()
         try {
             // Werte auch an WP Control (Wärmepumpe) geben: PV-Überschuss → Warmwasser
             ok = repo.sync().onSuccess {
@@ -77,6 +79,9 @@ object SyncRunner {
         if (ok) {
             val snap = repo.cache.current()
             val cfg = settings.current()
+            SyncPause.between(
+                before.lastUpdatedEpochMs, System.currentTimeMillis(), cfg.liveMode, generating = (before.values?.pvPowerW ?: 0.0) > 20.0,
+            )?.let { settings.saveSyncPause(it) }
             val v = snap.values
             val (state, actions) = NotifyRules.evaluate(
                 soc = v?.batterySocPct,

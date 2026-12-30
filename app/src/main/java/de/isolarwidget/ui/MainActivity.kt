@@ -66,6 +66,7 @@ import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
+import de.isolarwidget.live.Background
 import de.isolarwidget.live.Notifier
 import de.isolarwidget.logic.DayEnergy
 import java.time.LocalDate
@@ -97,8 +98,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Bei jeder Rückkehr aus den Einstellungen neu geprüft. */
+    private var backgroundAllowed by mutableStateOf(true)
+
     override fun onResume() {
         super.onResume()
+        backgroundAllowed = Background.allowed(this)
         vm.onForeground()
     }
 
@@ -240,7 +245,10 @@ class MainActivity : ComponentActivity() {
                             val wpInstalled = remember { de.isolarwidget.link.HeatPumpLink.isInstalled(this@MainActivity) }
                             val (wpCheck, wpSentMs) = remember { de.isolarwidget.settings.AppSettings.get(this@MainActivity).heatPumpCheck }
                                 .collectAsStateWithLifecycle(null to null).value
-                            WpControlCard(cfg, de.isolarwidget.logic.HeatPumpStatus.of(cfg.heatPumpLink, wpInstalled, wpCheck, wpSentMs), update)
+                            val pause by remember { de.isolarwidget.settings.AppSettings.get(this@MainActivity).syncPause }
+                                .collectAsStateWithLifecycle(null)
+                            WpControlCard(cfg, de.isolarwidget.logic.HeatPumpStatus.of(cfg.heatPumpLink, wpInstalled, wpCheck, wpSentMs),
+                                backgroundAllowed, pause?.text(), { Background.openSettings(this@MainActivity) }, update)
                             ForecastSettingsCard(cfg, update, usePhoneLocation, locationMessage)
                             PricesCard(cfg, update)
                             AppearanceCard(cfg, update)
