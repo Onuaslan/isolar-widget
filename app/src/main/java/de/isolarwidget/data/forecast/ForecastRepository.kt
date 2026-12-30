@@ -173,7 +173,7 @@ class ForecastRepository private constructor(context: Context) {
 
     /** Die Modellauswahl gehört dazu: Mit anderen Modellen passt der gelernte Faktor nicht mehr. */
     private fun key(cfg: ForecastConfig) =
-        "${SunForecast.round2(cfg.lat!!)};${SunForecast.round2(cfg.lon!!)};${cfg.effectiveRoof.name};${cfg.effectiveTilt};$MODELS"
+        "${SunForecast.round2(cfg.lat!!)};${SunForecast.round2(cfg.lon!!)};${cfg.effectiveRoof.name};${cfg.effectiveTilt};$MODELS;${YieldForecast.CORE_MODELS.joinToString("+")}"
 
     private fun meta(): Pair<String?, Long?> = runCatching {
         val l = metaFile.readLines()

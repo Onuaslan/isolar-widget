@@ -54,6 +54,18 @@ class YieldForecastTest {
         assertEquals(3, YieldForecast.codes(m, d0)[12])
     }
 
+    @Test fun otherModelsOnlyWidenTheRange() {
+        fun m(name: String, w: Double) = ModelHours(name, mapOf(d0 to hours(12 to w)), emptyMap())
+        val all = listOf(m("icon_seamless", 1000.0), m("geosphere_seamless", 200.0), m("ecmwf_ifs", 2000.0), m("meteofrance_seamless", 3000.0))
+        val sun = YieldForecast.daySun(all).getValue(d0)
+        assertEquals(1.5, sun.mean, 1e-9)
+        assertEquals(0.2, sun.low, 1e-9)
+        assertEquals(3.0, sun.high, 1e-9)
+        assertEquals(1500.0, YieldForecast.hourlyMean(all).getValue(d0)[12]!!, 1e-9)
+        // Kernmodelle fehlen: dann zählen die übrigen
+        assertEquals(1.6, YieldForecast.daySun(listOf(all[1], all[3])).getValue(d0).mean, 1e-9)
+    }
+
     @Test fun eastWestAveragesPerModel() {
         fun side(w: Double) = listOf(ModelHours("a", mapOf(d0 to List(24) { w }), emptyMap()))
         assertEquals(200.0, YieldForecast.averageSides(listOf(side(100.0), side(300.0))).single().irradiance.getValue(d0)[12]!!, 1e-9)

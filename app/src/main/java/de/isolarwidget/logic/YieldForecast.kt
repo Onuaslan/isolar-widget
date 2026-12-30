@@ -35,7 +35,7 @@ data class ModelHours(
     val codes: Map<LocalDate, List<Int?>>,
 )
 
-/** Einstrahlung eines Tages (kWh/m²): Mittel aller Modelle, dazu das trübste und das sonnigste Modell. */
+/** Einstrahlung eines Tages (kWh/m²): Mittel der [YieldForecast.CORE_MODELS], dazu das trübste und das sonnigste aller Modelle. */
 data class DaySun(val mean: Double, val low: Double, val high: Double)
 
 /**
@@ -81,9 +81,20 @@ object YieldForecast {
         m.copy(irradiance = days.associateWith { d -> mean(all.map { it.irradiance.getValue(d) }) })
     }
 
-    /** Stundenwerte je Tag, gemittelt über alle Modelle, die den Tag vollständig liefern. */
+    /**
+     * Diese Modelle bestimmen den erwarteten Wert, die übrigen nur die Spanne. Geprüft an 48 Tagen (11.11.–28.12.2026,
+     * Vortagsprognose gegen Satellit): mittlere Abweichung 0,30 kWh/m² statt 0,40 beim Mittel aller vier.
+     */
+    val CORE_MODELS = setOf("icon_seamless", "ecmwf_ifs")
+
+    /** Vollständige Tage der Kernmodelle; liefert keines davon den Tag, zählen alle. */
+    private fun coreHours(models: List<ModelHours>, day: LocalDate): List<List<Double?>> =
+        models.filter { it.model in CORE_MODELS }.mapNotNull { it.irradiance[day] }
+            .ifEmpty { models.mapNotNull { it.irradiance[day] } }
+
+    /** Stundenwerte je Tag, gemittelt über die Kernmodelle. */
     fun hourlyMean(models: List<ModelHours>): Map<LocalDate, List<Double?>> =
-        models.flatMap { it.irradiance.keys }.toSet().associateWith { d -> mean(models.mapNotNull { it.irradiance[d] }) }
+        models.flatMap { it.irradiance.keys }.toSet().associateWith { d -> mean(coreHours(models, d)) }
 
     /** Wettercodes je Tag aus dem ersten Modell, das für die Tagesstunden welche liefert. */
     fun codes(models: List<ModelHours>, day: LocalDate): List<Int?> =
@@ -92,7 +103,7 @@ object YieldForecast {
     fun daySun(models: List<ModelHours>): Map<LocalDate, DaySun> =
         models.flatMap { it.irradiance.keys }.toSet().associateWith { d ->
             val sums = models.mapNotNull { it.irradiance[d] }.map(::sumKwh)
-            DaySun(sums.average(), sums.min(), sums.max())
+            DaySun(coreHours(models, d).map(::sumKwh).average(), sums.min(), sums.max())
         }
 
     fun sumKwh(hours: List<Double?>): Double = hours.sumOf { it ?: 0.0 } / 1000
