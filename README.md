@@ -1,82 +1,82 @@
-# PV-Widget für Sungrow iSolarCloud (Android, Kotlin)
+![PV Control: App und Widget für deine Sungrow-PV-Anlage](docs/bilder/kopf.png)
 
-Schlanke App + Homescreen-Widget (Jetpack Glance). Zeigt PV-Leistung, Batterie-SoC, Netz (+ Bezug / − Einspeisung),
-Tagesertrag und „Stand: HH:mm“. Das Widget liest nur den lokalen Cache (DataStore), der Sync läuft über WorkManager.
+# PV Control
 
-## Voraussetzung: Developer-Zugang bei Sungrow (muss der Nutzer selbst beantragen)
+PV Control zeigt die Werte deiner Sungrow-Photovoltaikanlage aus iSolarCloud auf dem Android-Handy: in der App, als Widget auf dem Startbildschirm und in Android Auto.
 
-Die offizielle iSolarCloud Open API braucht eine eigene, von Sungrow freigegebene App:
+**[⬇️ Aktuelle Version herunterladen (APK)](https://github.com/Onuaslan/isolar-widget/releases/download/latest/pv-widget.apk)**
+Am Handy antippen und die Installation aus unbekannten Quellen erlauben. Benötigt Android 8 oder neuer.
 
-1. Konto anlegen im **iSolarCloud Developer Portal**: https://developer-api.isolarcloud.com/
-2. Unter „Applications“ → „Create“ eine App anlegen, Verwendungszweck beschreiben.
-   * „Authorize with OAuth2.0“ = **Ja**
-   * Redirect-URL: `isolarwidget://oauth` (exakt so; steht in `OAuth.REDIRECT_URI` und `app/build.gradle.kts`)
-3. Auf Freigabe durch Sungrow warten (laut Erfahrungsberichten einige Tage).
-4. Aus dem Portal übernehmen: **Appkey**, **Secret Key** (wird als Header `x-access-key` gesendet) und
-   **Application-ID** (steht als Query-Parameter `applicationId` in der Authorize-URL im Portal).
+## Die App
 
-**Region:** Das Portal zeigt als Authorize-URL `https://web3.isolarcloud.com.hk/#/authorized-app?cloudId=2&applicationId=…`
-(International). Die App baut diese URL selbst und nimmt Host und `cloudId` aus der gewählten Region, z. B. Europa →
-`web3.isolarcloud.eu`, `cloudId=3`, API `gateway.isolarcloud.eu`. Maßgeblich ist der Server, auf dem dein iSolarCloud-Konto
-liegt. Anmeldeseite und API-Gateway müssen zur selben Region gehören, sonst passen Code/Token nicht zum Server.
-Bei `invalid_redirect_url`: Die im Portal angezeigte Authorize-URL in der App ins Feld „Authorize-URL aus dem Portal“ einfügen. Dann übernimmt die App Region und Application-ID passend zur Developer-App. Die `redirectUrl` wird unkodiert gesendet, genau wie im Portal angezeigt.
+![Drei Ansichten der App: Jetzt und Prognose, Erträge, Ersparnis](docs/bilder/app.png)
 
-**RSA public key:** wird für den OAuth2-Weg nicht gebraucht (Requests gehen per HTTPS mit `x-access-key` + Bearer-Token).
-Der Schlüssel dient dem alten V1-Login mit Benutzer/Passwort, den diese App nicht nutzt. Daher kein Eingabefeld.
+- **Gerade:** PV-Leistung, Hausverbrauch, Akkustand und Netz auf einen Blick
+- **Sonnen-Prognose:** erwarteter Ertrag für heute und die nächsten zwei Tage, mit Spanne aus mehreren Wettermodellen
+- **Wasch-Empfehlung:** sagt dir, ob du jetzt waschen oder lieber warten solltest. Liefert die Anlage gerade genug, zählt das mehr als der Wetterbericht
+- **Erträge:** Tagesverlauf sowie Woche, Monat und Jahr im Vergleich zum Vorjahr
+- **Ersparnis:** gespartes Geld nach deinen eigenen Strompreisen
 
-Diese drei Werte werden in der App eingegeben und verschlüsselt (EncryptedSharedPreferences/Keystore) gespeichert.
-Dein normales iSolarCloud-Passwort gibst du nur auf der Sungrow-Anmeldeseite im Browser ein, die App sieht es nie.
+## Die Widgets
 
-## API-Kurzüberblick (wie implementiert)
+![Widgets in den Größen 4×3, 2×2 und 4×2, dunkel und hell](docs/bilder/widgets.png)
 
-| Zweck | Endpunkt (POST, JSON) | Wichtige Felder |
-|---|---|---|
-| Code → Token | `/openapi/apiManage/token` | `appkey, code, grant_type=authorization_code, redirect_uri` |
-| Token erneuern | `/openapi/apiManage/refreshToken` | `appkey, refresh_token` |
-| Anlagenliste | `/openapi/platform/queryPowerStationList` | `page, size` → `result_data.pageList[].ps_id / ps_name` |
-| Echtzeitwerte | `/openapi/platform/getPowerStationRealTimeData` | `ps_id_list, point_id_list` → `result_data.device_point_list[].pXXXXX` |
+- **Ampel:** Grün heißt viel Überschuss oder der Akku lädt, Gelb wenig oder kein Überschuss, Rot Strom aus Netz oder Akku
+- **Autarkie und Eigenverbrauch** von heute
+- **Kurven** für Erzeugung und Verbrauch
+- **↻** holt sofort neue Werte
 
-Immer: Header `x-access-key: <Secret Key>`, Body `appkey`, `lang`; Datenendpunkte zusätzlich `Authorization: Bearer <access_token>`.
-Antworthülle: `{result_code: "1", result_msg, result_data}`.
+## Unterwegs und im Haus
 
-Gateways: EU `https://gateway.isolarcloud.eu`, International `…isolarcloud.com.hk`, China `…isolarcloud.com`,
-Australien `augateway.isolarcloud.com`, Indien `…isolarcloud.in` (siehe `Region.kt`).
+![Aufgeklapptes Handy, Android Auto und die Verbindung zu WP Control](docs/bilder/mehr.png)
 
-Messpunkte (Anlagenebene, mit Fallbacks, siehe `RealtimeParser.kt`):
-PV-Leistung 83067 → 83033 → 83329 (W) · SoC 83252 → 83129 → 83334 · Netz 83549 → 83328 (W) · Tagesertrag 83022 → 83331 (Wh).
+- **Faltbare Handys und Querformat:** zwei Spalten nebeneinander
+- **Android Auto:** alle wichtigen Werte als Kacheln
+- **Live-Werte zu Hause:** Ein Tipp auf ↻ liest den Wechselrichter auf Wunsch direkt im WLAN aus (WiNet-Modul), sonst kommen die Werte aus iSolarCloud
+- **WP Control:** meldet PV-Überschuss an die App WP Control, damit die Wärmepumpe Warmwasser macht
+- **Hinweise:** Akku voll, Akku fast leer oder viel Überschuss, dazu eine Schnellkachel
+- **Hell und Dunkel** mit mehreren Farben
 
-Echtzeitdaten aktualisiert Sungrow etwa alle 5 Minuten; der Hintergrund-Sync läuft alle 30 Minuten.
+Alle Bilder zeigen Beispielwerte.
 
-## Offene Punkte, die erst mit echtem Zugang prüfbar sind
+## Einrichten
 
-* **Quellen:** Endpunkte, Regionen und Messpunkt-IDs stammen aus dem Community-Client
-  [pysolarcloud](https://github.com/bugjam/pysolarcloud), nicht aus der (nur nach Login sichtbaren) offiziellen Doku.
-* **Netz-Vorzeichen** von 83549 ist nicht belegt. In der App gibt es den Schalter „Netz-Vorzeichen umkehren“.
-* **SoC-Format** (0..1 oder %) wird automatisch erkannt.
-* **Custom-Scheme-Redirect:** Falls das Portal `isolarwidget://oauth` nicht akzeptiert, eine https-URL eintragen
-  und die Redirect-URL nach der Freigabe in der App ins Feld „Oder Redirect-URL einfügen“ kopieren
-  (dann `OAuth.REDIRECT_URI` entsprechend ändern, sie wird beim Token-Tausch mitgeschickt).
-* **Refresh-Token-Ablauf:** Läuft auch der Refresh-Token ab, verlangt Sungrow eine erneute Freigabe im Browser.
-  Die App erneuert den Access-Token automatisch; nur in diesem Fall zeigt das Widget „Anmeldung abgelaufen“.
-* Alternative ohne OAuth (V1-Login mit Benutzer/Passwort + RSA-Verschlüsselung) ist nicht umgesetzt.
+Du brauchst eine Sungrow-Anlage mit iSolarCloud-Konto und eine eigene Developer-App bei Sungrow.
 
-## Aufbau
+1. Im [iSolarCloud Developer Portal](https://developer-api.isolarcloud.com/) anmelden und unter „Applications“ eine App anlegen. OAuth2.0 auf **Ja**, Redirect-URL: `isolarwidget://oauth`
+2. Auf die Freigabe durch Sungrow warten.
+3. In PV Control „Einstellungen & Zugang“ öffnen und die **Authorize-URL** aus dem Portal einfügen. Region und Application-ID werden daraus übernommen.
+4. **Appkey** und **Secret Key** eintragen, „Bei iSolarCloud anmelden“ antippen und die Anlage auswählen.
+5. Widget auf den Startbildschirm legen.
 
-```
-app/src/main/java/de/isolarwidget/
-├─ IsolarApp.kt                 Plant periodischen Sync beim App-Start ein
-├─ data/
-│  ├─ api/  Region, IsolarApi (Retrofit), ApiClient (OkHttp-Timeouts), ApiResults (Fehlerhülle)
-│  ├─ auth/ CredentialStore (verschlüsselt), OAuth (URL/Callback), TokenManager (Refresh mit Mutex)
-│  ├─ cache/ PvCache (DataStore, Single Source of Truth), PvSnapshot (OK/STALE/ERROR)
-│  ├─ RealtimeParser.kt         JSON → PvValues, robust bei fehlenden Feldern
-│  └─ PvRepository.kt           Login, Anlagen, sync() mit einmaligem Auth-Retry
-├─ worker/ SyncWorker (CoroutineWorker), SyncScheduler (30 min periodisch, CONNECTED; manuell sofort)
-└─ ui/ MainActivity + MainViewModel (Compose), Format, widget/PvWidget (Glance, Refresh-Button, Receiver)
-```
+Die Region muss zu dem Server passen, auf dem dein iSolarCloud-Konto liegt (in Europa meist „Europa“).
 
-## Bauen
+**Aktualisierung:** Solange die Anlage erzeugt, kommen alle 5 Minuten neue Werte, sonst alle 15 und nachts alle 30 Minuten. Auf Honor-Handys dafür in den Einstellungen unter Akku → App-Start → PV Control „Manuell verwalten“ wählen und alle Schalter einschalten.
 
-Android Studio (Ladybug oder neuer) → Projektordner öffnen → Gradle-Sync. AGP 8.7, Kotlin 2.1, compileSdk 35, minSdk 26.
-Den Gradle-Wrapper erzeugt Android Studio beim ersten Öffnen (oder `gradle wrapper`).
-Unit-Tests: `./gradlew :app:testDebugUnitTest`.
+## Datenschutz
+
+Zugangsdaten bleiben verschlüsselt auf deinem Gerät. Keine Werbung, kein Tracking, keine eigenen Server. Für die Prognose fragt die App Open-Meteo mit deinem gerundeten Standort ab. Mehr dazu in der [Datenschutzerklärung](docs/datenschutz.md).
+
+<details>
+<summary><b>Für Entwickler</b></summary>
+
+Kotlin, Jetpack Compose, Glance (Widgets), WorkManager, Retrofit/OkHttp, DataStore, Car App Library. minSdk 26, targetSdk 36.
+
+Widgets und Android Auto lesen nur den lokalen Zwischenspeicher, den Abruf erledigt der Hintergrunddienst.
+
+| Ordner | Inhalt |
+|---|---|
+| `data/` | iSolarCloud-API, Anmeldung, Zwischenspeicher, Prognose, Heimnetz |
+| `logic/` | Ampel, Wasch-Empfehlung, Prognose, Hinweise (ohne Android, mit Tests) |
+| `ui/` | App-Oberfläche und Widgets |
+| `auto/` | Android Auto |
+| `live/`, `worker/` | Live-Modus, Hinweise, Hintergrund-Abruf |
+| `link/` | Verbindung zu WP Control |
+
+Bauen: Projekt in Android Studio öffnen oder `gradle :app:assembleDebug`. Tests: `gradle :app:testDebugUnitTest`. GitHub Actions baut bei jedem Push APK und Play-Bundle.
+
+</details>
+
+---
+
+PV Control ist ein privates Projekt und keine App von Sungrow. iSolarCloud ist eine Marke der Sungrow Power Supply Co., Ltd. Wetterdaten: [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0).
