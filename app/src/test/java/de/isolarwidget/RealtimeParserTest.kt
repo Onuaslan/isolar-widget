@@ -65,4 +65,49 @@ class RealtimeParserTest {
         assertNull(pv[50])                    // 12:30 ohne PV-Wert
         assertEquals(900f, load[50]!!, 0.1f)
     }
+
+    private fun battery(points: String): Double? = RealtimeParser.parseDevice(
+        kotlinx.serialization.json.Json.parseToJsonElement("""{"device_point_list":[{"device_point":{$points}}]}""") as kotlinx.serialization.json.JsonObject,
+    ).second
+
+    @Test fun batteryPowerNeedsBothDirectionsOrARealValue() {
+        assertEquals(389.0, battery(""""p13126":"389","p13150":"0"""")!!, 0.01)
+        assertEquals(-800.0, battery(""""p13126":"0","p13150":"800"""")!!, 0.01)
+        assertEquals(389.0, battery(""""p13126":"389","p13150":"--"""")!!, 0.01)
+        // nur „Entladen = 0“ geliefert: der Akku könnte gerade laden
+        org.junit.Assert.assertNull(battery(""""p13150":"0""""))
+    }
+
+    /** Nur Akku versorgt das Haus (780 W), 13150 fehlt: Akku aus der Wechselrichter-Leistung, Netz 0 W statt „Netzwert fehlt“. */
+    @Test fun batteryOnlySupplyWithoutDischargePointGivesZeroGrid() {
+        for (missing in listOf(""""p13126":"0.0","p13150":"--"""", """"p13126":"0.0"""", """"p13126":null,"p13150":null""")) {
+            val batt = battery("""$missing,"p13003":"0.0","p13011":"780.0"""")
+            assertEquals(missing, -780.0, batt!!, 0.01)
+            val v = parse("""{"device_point_list":[{"ps_id":"123","p83033":"0.0","p83106":"780.0","p83252":"0.6"}]}""")
+            assertNull(v.gridPowerW)
+            val grid = de.isolarwidget.logic.GridBalance.gridW(v.pvPowerW, v.loadPowerW, batt, true)
+            assertEquals(0.0, grid!!, 0.01)
+            val state = de.isolarwidget.logic.Surplus.ampel(v.copy(gridPowerW = grid, batteryPowerW = batt), 1500, 1000L, 1000L)
+            assertEquals("Aus Batterie 780 W", de.isolarwidget.ui.Format.ampel(state))
+        }
+    }
+
+    @Test fun derivedBatteryPowerNeverContradictsAMeasuredZero() {
+        // Umwandlungsverluste (Messung vom 22.12.2026: PV 721 W, Wechselrichter 651 W) sind kein Laden
+        assertEquals(0.0, battery(""""p13126":"0.0","p13003":"721.0","p13011":"651.0"""")!!, 0.01)
+        assertEquals(0.0, battery(""""p13150":"0.0","p13003":"0.0","p13011":"30.0"""")!!, 0.01)
+        // Gemessene Akku-Werte haben Vorrang
+        assertEquals(0.0, battery(""""p13126":"0.0","p13150":"0.0","p13003":"721.0","p13011":"651.0"""")!!, 0.01)
+        assertEquals(-800.0, battery(""""p13150":"800","p13003":"0.0","p13011":"760"""")!!, 0.01)
+        // Fehlt auch die Wechselrichter-Leistung, wird nicht geraten
+        assertNull(battery(""""p13126":"0.0","p13003":"0.0""""))
+    }
+
+    /** Akku leer (5 %), Messung vom 24.12.2026: Der Wechselrichter zieht im Leerlauf 32 W, das Haus läuft am Netz. */
+    @Test fun emptyBatteryAtNightIsGridPowerEvenWithoutDischargePoint() {
+        for (points in listOf(""""p13126":"0.0","p13150":"0.0"""", """"p13126":"0.0"""")) {
+            val batt = battery("""$points,"p13003":"0.0","p13011":"-32.0"""")
+            assertEquals(points, 704.0, de.isolarwidget.logic.GridBalance.gridW(0.0, 704.0, batt, true)!!, 0.01)
+        }
+    }
 }

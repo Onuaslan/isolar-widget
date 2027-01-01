@@ -39,7 +39,9 @@ object RealtimeParser {
      */
     const val DEV_PURCHASED = "13149"
     const val DEV_EXPORT = "13121"
-    val DEVICE_POINTS = listOf("13003", "13011", "13119", DEV_EXPORT, "13126", "13141", DEV_PURCHASED, "13150")
+    const val DEV_DC_POWER = "13003"   // W: PV-Eingang (Gleichstrom)
+    const val DEV_AC_POWER = "13011"   // W: Abgabe des Wechselrichters (PV + Akku)
+    val DEVICE_POINTS = listOf(DEV_DC_POWER, DEV_AC_POWER, "13119", DEV_EXPORT, "13126", "13141", DEV_PURCHASED, "13150")
 
     const val DEV_BATT_CHARGE = "13126"
     const val DEV_BATT_DISCHARGE = "13150"
@@ -51,11 +53,80 @@ object RealtimeParser {
             val x = p.num("p$a"); val y = p.num("p$b")
             return if (x == null && y == null) null else (x ?: 0.0) - (y ?: 0.0)
         }
-        return diff(DEV_PURCHASED, DEV_EXPORT) to diff(DEV_BATT_CHARGE, DEV_BATT_DISCHARGE)
+        return diff(DEV_PURCHASED, DEV_EXPORT) to
+            batteryW(p.num("p$DEV_BATT_CHARGE"), p.num("p$DEV_BATT_DISCHARGE"), p.num("p$DEV_DC_POWER"), p.num("p$DEV_AC_POWER"))
     }
+
+    /**
+     * Akku aus Laden/Entladen (+ laden / − entladen). Kommt nur einer der beiden und der ist 0, könnte der andere gerade fließen.
+     * Dann zählt PV-Eingang − Abgabe des Wechselrichters: Was er mehr abgibt, als die PV liefert, kommt aus dem Akku.
+     * Die gemessene 0 schließt dabei ihre Richtung aus (Umwandlungsverluste sind kein Laden). Fehlt auch das: keine Aussage.
+     */
+    private fun batteryW(charge: Double?, discharge: Double?, dcW: Double?, acW: Double?): Double? {
+        if (charge != null && discharge != null) return charge - discharge
+        if (charge != null && charge != 0.0) return charge
+        if (discharge != null && discharge != 0.0) return -discharge
+        if (dcW == null || acW == null) return null
+        val derived = dcW - acW
+        return when {
+            charge != null -> minOf(derived, 0.0)
+            discharge != null -> maxOf(derived, 0.0)
+            else -> derived
+        }
+    }
+
+    /** Rohwerte Laden/Entladen, Wechselrichter-Leistung und Messzeitpunkt des Geräts für das Abruf-Protokoll. */
+    fun batteryRaw(resultData: JsonObject): String {
+        val p = deviceMap(resultData) ?: return "keine Werte"
+        return "13126=${p.str("p$DEV_BATT_CHARGE") ?: "–"} 13150=${p.str("p$DEV_BATT_DISCHARGE") ?: "–"} " +
+            "13003=${p.str("p$DEV_DC_POWER") ?: "–"} 13011=${p.str("p$DEV_AC_POWER") ?: "–"}${timeText(p)}"
+    }
+
+    /** getOpenPointInfo → (Nummer, Name). Der Name heißt je nach API-Version unterschiedlich. */
+    fun parseOpenPoints(resultData: JsonObject): List<Pair<String, String>> =
+        (resultData["pageList"] as? JsonArray).orEmpty().mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val id = o.str("point_id") ?: return@mapNotNull null
+            id to (o.str("point_name") ?: o.str("point_name_en") ?: o.str("point_name_cn")).orEmpty()
+        }
+
+    /** Zeitangaben, die iSolarCloud zu den Werten mitliefert (Feldname je nach Anlage), sonst leer. */
+    fun timeText(point: JsonObject?): String = point?.keys.orEmpty().filter { "time" in it.lowercase() }
+        .mapNotNull { k -> point!!.str(k)?.takeIf { it.isNotBlank() && it != "--" }?.let { " $k=$it" } }.joinToString("")
 
     fun deviceMap(resultData: JsonObject): JsonObject? =
         (resultData["device_point_list"] as? JsonArray)?.firstNotNullOfOrNull { it.asPointMap() }
+
+    /** Tageszähler für die Netz-/Akkuleistung aus Minutendaten (Wh). */
+    val COUNTER_POINTS = listOf("83102", "83072", "83322", "83323")
+
+    /** Minutendaten der Zähler → Frames (Zeitstempel yyyyMMddHHmmss in Ortszeit der Anlage ≈ Handyzeit). */
+    fun parseCounterFrames(resultData: JsonObject, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): List<de.isolarwidget.logic.CounterRate.Companion.Frame> {
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
+        return resultData.filterKeys { it != "point_dict" }.values.flatMap { series ->
+            (series as? JsonArray).orEmpty().mapNotNull { el ->
+                val f = el as? JsonObject ?: return@mapNotNull null
+                val ts = f.str("time_stamp") ?: return@mapNotNull null
+                val ms = runCatching { java.time.LocalDateTime.parse(ts, fmt).atZone(zone).toInstant().toEpochMilli() }.getOrNull()
+                    ?: return@mapNotNull null
+                fun kwh(p: String) = f.num("p$p")?.div(1000.0)
+                de.isolarwidget.logic.CounterRate.Companion.Frame(ms, kwh("83102"), kwh("83072"), kwh("83322"), kwh("83323"))
+            }
+        }
+    }
+
+    /** Minutendaten von PV und Haus → Messzeitpunkte, um das Alter der Live-Werte zu bestimmen. */
+    fun parsePowerFrames(resultData: JsonObject, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): List<de.isolarwidget.logic.CloudTime.Frame> {
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
+        return resultData.filterKeys { it != "point_dict" }.values.flatMap { series ->
+            (series as? JsonArray).orEmpty().mapNotNull { el ->
+                val f = el as? JsonObject ?: return@mapNotNull null
+                val ms = runCatching { java.time.LocalDateTime.parse(f.str("time_stamp"), fmt).atZone(zone).toInstant().toEpochMilli() }.getOrNull()
+                    ?: return@mapNotNull null
+                de.isolarwidget.logic.CloudTime.Frame(ms, f.num("p$CURVE_PV"), f.num("p$CURVE_LOAD"))
+            }
+        }
+    }
 
     /** Alle Punkte, die angefragt werden. */
     val ALL_POINTS: List<String> = (PV_POWER + BATTERY_SOC + GRID_POWER + DAILY_YIELD + LOAD_POWER +
@@ -116,6 +187,31 @@ object RealtimeParser {
             if (pvN[i] > 0) pv[i] = (pvSum[i] / pvN[i]).toFloat()
             if (ldN[i] > 0) load[i] = (ldSum[i] / ldN[i]).toFloat()
         }
+    }
+
+    /** Punkte für die Tagessummen vergangener Tage (Wh): Ertrag, Hausverbrauch, Einspeisung, Netzbezug. */
+    val DAY_TOTAL_POINTS = listOf("83022", "83118", "83072", "83102")
+
+    /**
+     * Tagessummen aus getPowerStationPointMinuteDataList (Fenster am Tagesende).
+     * Je Punkt zählt der letzte Wert im Fenster, weil die Zähler über den Tag nur steigen.
+     * Rückgabe in kWh; null, wenn keine Werte geliefert wurden.
+     */
+    fun parseDayTotals(resultData: JsonObject): de.isolarwidget.logic.DayEnergy {
+        val last = HashMap<String, Pair<String, Double>>()
+        resultData.filterKeys { it != "point_dict" }.values.forEach { series ->
+            (series as? JsonArray)?.forEach { frame ->
+                val f = frame as? JsonObject ?: return@forEach
+                val ts = f.str("time_stamp") ?: ""
+                DAY_TOTAL_POINTS.forEach { id ->
+                    val v = f.num("p$id") ?: return@forEach
+                    val prev = last[id]
+                    if (prev == null || ts >= prev.first) last[id] = ts to v
+                }
+            }
+        }
+        fun kwh(id: String) = last[id]?.second?.div(1000.0)
+        return de.isolarwidget.logic.DayEnergy(kwh("83022"), kwh("83118"), kwh("83072"), kwh("83102"))
     }
 
     /** Einträge sind entweder flach {ps_id, p83022, ...} oder unter "device_point" verschachtelt. */

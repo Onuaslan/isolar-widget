@@ -2,7 +2,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Nur ungefähr (≈ 1 km), nur nach Tipp auf „Standort vom Handy übernehmen“, für die Sonnen-Prognose -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Hinweise (Akku voll/leer, Überschuss) und stille Daueranzeige im Live-Modus -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Live-Modus: Daueranzeige als Vordergrunddienst, Abruf alle 5 min tagsüber -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Nach Neustart den Live-Modus wieder starten -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Nötig ab Android 11, um die iSolarCloud-App unter den installierten Apps zu finden -->
     <queries>
@@ -18,7 +28,8 @@
     <application
         android:name=".IsolarApp"
         android:allowBackup="false"
-        android:icon="@drawable/ic_sun"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.IsolarWidget">
@@ -40,7 +51,42 @@
                 <!-- Einrichtungs-Link: isolarwidget://setup?region=EUROPE&appkey=...&secret=...&appid=... -->
                 <data android:scheme="${oauthScheme}" android:host="setup" />
             </intent-filter>
+            <!-- Lange auf die Schnellkachel drücken öffnet die App -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
         </activity>
+
+        <!-- Live-Modus: stille Daueranzeige mit aktuellem PV-Wert (auch Sperrbildschirm) -->
+        <service
+            android:name=".live.LiveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Live-Anzeige der eigenen PV-Anlage: zeigt dauerhaft PV-Leistung, Hausverbrauch und Akkustand und aktualisiert sie alle 5 Minuten, solange der Nutzer den Live-Modus eingeschaltet hat." />
+        </service>
+
+        <receiver android:name=".live.LiveAlarmReceiver" android:exported="false" />
+        <receiver android:name=".live.NotificationActionReceiver" android:exported="false" />
+        <receiver android:name=".live.BootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Schnellkachel „PV 2,8 kW“ -->
+        <service
+            android:name=".live.PvTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_sun"
+            android:label="PV-Leistung"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <receiver
             android:name=".ui.widget.SmallWidgetReceiver"
@@ -65,6 +111,34 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_wide_info" />
         </receiver>
+
+        <receiver
+            android:name=".ui.widget.NowWidgetReceiver"
+            android:exported="true"
+            android:label="Jetzt 2×2 (Ampel)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_now_info" />
+        </receiver>
+
+        <!-- Android Auto: Kategorie IoT (nur Anzeige von Zuständen + Aktualisieren) -->
+        <service
+            android:name=".auto.PvCarAppService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.IOT" />
+            </intent-filter>
+        </service>
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="androidx.car.app.minCarApiLevel"
+            android:value="1" />
 
     </application>
 </manifest>

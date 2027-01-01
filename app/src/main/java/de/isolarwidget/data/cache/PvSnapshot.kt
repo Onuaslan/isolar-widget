@@ -1,5 +1,9 @@
 package de.isolarwidget.data.cache
 
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
 enum class SyncStatus { OK, STALE, ERROR }
 
 /** Werte, wie sie die API für eine Anlage liefert (null = Messpunkt nicht vorhanden). */
@@ -19,6 +23,16 @@ data class PvValues(
     val feedInTodayKwh: Double? = null,
     val batteryChargeTodayKwh: Double? = null,
     val batteryDischargeTodayKwh: Double? = null,
+    /** true = Batterieleistung aus Gerätedaten gemessen, false = nur aus PV/Netz/Haus zurückgerechnet. */
+    val batteryMeasured: Boolean = true,
+    /** true = Netzwert aus Haus − PV + Akku berechnet, weil iSolarCloud keinen Live-Wert liefert. */
+    val gridCalculated: Boolean = false,
+    /** Rechnung hinter einem berechneten Netzwert (Klartext für die Live-Prüfung). */
+    val gridBasis: String? = null,
+    /** true = Leistungen direkt vom Modul im Heimnetz, false = aus iSolarCloud. */
+    val fromHome: Boolean = false,
+    /** Wann wirklich gemessen wurde; null = iSolarCloud verrät es nicht (dann gilt nur die Abrufzeit). */
+    val measuredAtMs: Long? = null,
 )
 
 /**
@@ -41,7 +55,28 @@ data class PvSnapshot(
     val message: String?,
     val syncing: Boolean,
     val curve: DayCurve = DayCurve.EMPTY,
+    /** Letzte Werte aus iSolarCloud, solange [values] Live-Werte vom Wechselrichter zeigt; sonst null. */
+    val cloud: PvValues? = null,
 ) {
+    /** Nur iSolarCloud, nie Live-Werte. */
+    val cloudValues: PvValues? get() = cloud ?: values?.takeIf { !it.fromHome }
+
+    /**
+     * Tageskurve von [today] fürs Widget. Zeigt das Widget Live-Werte, endet die Kurve mit ihnen, damit die Zahl
+     * am Kurvenende zum Rest passt. Nur für die Anzeige, gespeichert bleibt die Kurve aus iSolarCloud.
+     */
+    fun displayCurve(today: LocalDate, zone: ZoneId = ZoneId.systemDefault()): DayCurve {
+        if (curve.date != today.toString()) return DayCurve.EMPTY
+        val v = values?.takeIf { it.fromHome } ?: return curve
+        val at = Instant.ofEpochMilli(v.measuredAtMs ?: return curve).atZone(zone)
+        if (at.toLocalDate() != today) return curve
+        val slot = (at.hour * 60 + at.minute) / 15
+        fun end(line: List<Float?>, w: Double?): List<Float?> =
+            if (w == null || line.indexOfLast { it != null } > slot) line
+            else line.mapIndexed { i, old -> if (i == slot) w.toFloat() else old }
+        return curve.copy(pv = end(curve.pv, v.pvPowerW), load = end(curve.load, v.loadPowerW))
+    }
+
     /** Auch ohne Fehler gilt ein Stand als veraltet, wenn er zu alt ist. */
     fun isOutdated(now: Long = System.currentTimeMillis()): Boolean =
         status != SyncStatus.OK || lastUpdatedEpochMs == null || now - lastUpdatedEpochMs > MAX_AGE_MS

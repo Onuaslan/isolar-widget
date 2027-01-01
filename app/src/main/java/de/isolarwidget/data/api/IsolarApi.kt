@@ -60,4 +60,12 @@ interface IsolarApi {
         @Header("Authorization") bearer: String,
         @Body body: JsonObject,
     ): Response<JsonObject>
+
+    /** Welche Messpunkte es je Gerätetyp gibt (nur für die Live-Prüfung). */
+    @POST("openapi/platform/getOpenPointInfo")
+    suspend fun openPointInfo(
+        @Header("x-access-key") accessKey: String,
+        @Header("Authorization") bearer: String,
+        @Body body: JsonObject,
+    ): Response<JsonObject>
 }
