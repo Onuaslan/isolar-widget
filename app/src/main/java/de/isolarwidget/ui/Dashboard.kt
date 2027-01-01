@@ -34,9 +34,11 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -128,19 +130,33 @@ fun HeroCard(snap: PvSnapshot, onRefresh: () -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             val (pvNum, pvUnit) = powerParts(v?.pvPowerW)
             val (loadNum, loadUnit) = powerParts(v?.loadPowerW)
-            ValueTile("☀ PV", Pv.Yellow, pvNum, pvUnit)
-            ValueTile("⌂ Haus", Pv.Turquoise, loadNum, loadUnit)
-            ValueTile("▮ Akku", Pv.Salmon, v?.batterySocPct?.let { String.format(Locale.GERMANY, "%.0f", it) } ?: "–", "%")
+            val live = "Live".takeIf { v?.fromHome == true }
+            ValueTile("☀ PV", Pv.Yellow, pvNum, pvUnit, live)
+            ValueTile("⌂ Haus", Pv.Turquoise, loadNum, loadUnit, v.calculatedNote() ?: live)
+            ValueTile("▮ Akku", Pv.Salmon, v?.batterySocPct?.let { String.format(Locale.GERMANY, "%.0f", it) } ?: "–", "%", live)
         }
     }
 }
 
+/** Hinweis unter Haus und Netz, wenn sie aus Live-Werten des Wechselrichters berechnet sind; sonst null. */
+private fun PvValues?.calculatedNote(): String? = "Live, berechnet".takeIf { this?.fromHome == true && gridCalculated }
+
 @Composable
-private fun RowScope.ValueTile(label: String, color: Color, number: String, unit: String) {
+private fun LiveNote(text: String?) {
+    if (text == null) return
+    // Feste Zeilenhöhe: Auch wenn ein langer Text schrumpft, bleiben die Kacheln gleich hoch
+    Box(Modifier.height(with(LocalDensity.current) { 16.sp.toDp() }), contentAlignment = Alignment.CenterStart) {
+        FitText(text, TextStyle(color = Pv.Turquoise, fontSize = 12.sp, fontWeight = FontWeight.SemiBold))
+    }
+}
+
+@Composable
+private fun RowScope.ValueTile(label: String, color: Color, number: String, unit: String, note: String? = null) {
     Column(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(Pv.TileInHero).padding(12.dp)) {
         FitText(label, TextStyle(color = color, fontSize = 14.sp))
         Spacer(Modifier.height(6.dp))
         NumberWithUnit(number, unit, 24.sp)
+        LiveNote(note)
     }
 }
 
@@ -169,28 +185,32 @@ private fun powerParts(w: Double?): Pair<String, String> = when {
 @Composable
 fun DayTiles(v: PvValues?) {
     Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        DayTile("Ertrag heute", Format.number(v?.dailyYieldKwh), "kWh", highlighted = true)
-        DayTile("Verbrauch", Format.number(v?.consumptionTodayKwh), "kWh")
+        val live = v?.fromHome == true
+        // Platz für die Zeile „Live“ in der Netz-Kachel, alle drei bleiben gleich hoch
+        val height = if (live) 104.dp else 84.dp
+        DayTile("Ertrag heute", Format.number(v?.dailyYieldKwh), "kWh", height, highlighted = true)
+        DayTile("Verbrauch", Format.number(v?.consumptionTodayKwh), "kWh", height)
         val g = v?.gridPowerW
         val (num, unit) = powerParts(g?.let { abs(it) })
         DayTile(
             when { g == null -> "Netz"; g < 0 -> "Einspeisung"; g > 0 -> "Netzbezug"; else -> "Netz" },
-            num, unit,
+            num, unit, height, note = v.calculatedNote() ?: "Live".takeIf { live },
         )
     }
 }
 
 @Composable
-private fun RowScope.DayTile(label: String, number: String, unit: String, highlighted: Boolean = false) {
+private fun RowScope.DayTile(label: String, number: String, unit: String, height: Dp, highlighted: Boolean = false, note: String? = null) {
     val shape = RoundedCornerShape(20.dp)
     val bg = if (highlighted) Modifier.background(Pv.gradient, shape) else Modifier.background(Pv.Tile, shape)
-    Column(Modifier.weight(1f).height(84.dp).clip(shape).then(bg).padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
+    Column(Modifier.weight(1f).height(height).clip(shape).then(bg).padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
         FitText(label, TextStyle(color = if (highlighted) Color(0xFF1B2A28) else Pv.Sub, fontSize = 13.sp))
         NumberWithUnit(
             number, unit, 20.sp,
             color = if (highlighted) Pv.OnGradient else Pv.Text,
             unitColor = if (highlighted) Pv.OnGradient else Pv.Sub,
         )
+        LiveNote(note)
     }
 }
 

@@ -112,6 +112,10 @@ class WashNowTest {
         assertEquals(-300.0, WashNow.live(snap(discharging, t), now, t)!!.surplusW, 0.1)
         // Netzwert fehlt: PV − Haus
         assertEquals(1900.0, WashNow.live(snap(charging.copy(gridPowerW = null), t), now, t)!!.surplusW, 0.1)
+        // Live-Werte nach „Aktualisieren“ zählen nicht, nur die Cloud-Werte dahinter
+        val live = discharging.copy(fromHome = true, measuredAtMs = t)
+        assertEquals(1900.0, WashNow.live(snap(live, t).copy(cloud = charging), now, t)!!.surplusW, 0.1)
+        assertNull(WashNow.live(snap(live, t), now, t))
         assertNull(WashNow.live(snap(charging, t), now, t + 16 * 60_000L))
         assertNull(WashNow.live(snap(charging.copy(measuredAtMs = t - 16 * 60_000L), t), now, t))
     }

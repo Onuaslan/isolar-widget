@@ -75,7 +75,7 @@ class PvCarScreen(context: CarContext) : Screen(context) {
     private fun refresh() {
         CarToast.makeText(carContext, "Werte werden aktualisiert", CarToast.LENGTH_SHORT).show()
         lifecycleScope.launch {
-            SyncRunner.start(carContext).join()
+            SyncRunner.start(carContext, live = true).join()
             if (repo.cache.current().status != SyncStatus.OK) {
                 CarToast.makeText(carContext, "Aktualisieren hat nicht geklappt", CarToast.LENGTH_LONG).show()
             }

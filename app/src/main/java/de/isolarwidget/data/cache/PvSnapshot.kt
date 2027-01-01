@@ -51,7 +51,12 @@ data class PvSnapshot(
     val message: String?,
     val syncing: Boolean,
     val curve: DayCurve = DayCurve.EMPTY,
+    /** Letzte Werte aus iSolarCloud, solange [values] Live-Werte vom Wechselrichter zeigt; sonst null. */
+    val cloud: PvValues? = null,
 ) {
+    /** Nur iSolarCloud, nie Live-Werte: Grundlage für die Wasch-Empfehlung. */
+    val cloudValues: PvValues? get() = cloud ?: values?.takeIf { !it.fromHome }
+
     /** Auch ohne Fehler gilt ein Stand als veraltet, wenn er zu alt ist. */
     fun isOutdated(now: Long = System.currentTimeMillis()): Boolean =
         status != SyncStatus.OK || lastUpdatedEpochMs == null || now - lastUpdatedEpochMs > MAX_AGE_MS

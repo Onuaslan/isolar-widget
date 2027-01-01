@@ -611,7 +611,7 @@ class RefreshAction : ActionCallback {
         Widgets.updateAll(context)
         // Tipp aufs Widget zählt als Nutzeraktion: Live-Modus darf hier (wieder) starten
         LiveService.ensure(context)
-        SyncScheduler.syncNow(context)
+        SyncScheduler.refresh(context)
     }
 }
 

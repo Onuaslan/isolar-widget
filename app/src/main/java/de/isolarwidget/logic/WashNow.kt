@@ -28,9 +28,9 @@ object WashNow {
     /** Leistung (W), die für „Jetzt waschen“ übrig sein muss. Ab der Hälfte heißt es „Waschen geht“. */
     fun needW(strictness: Strictness): Double = SunForecast.needKw(strictness) * 1000
 
-    /** Werte aus dem Cache, null wenn sie fehlen oder zu alt sind. */
+    /** Cloud-Werte aus dem Cache, null wenn sie fehlen oder zu alt sind. Live-Werte nach „Aktualisieren“ zählen hier nicht. */
     fun live(s: PvSnapshot, now: LocalDateTime, nowMs: Long): LivePower? {
-        val v = s.values ?: return null
+        val v = s.cloudValues ?: return null
         val at = v.measuredAtMs ?: s.lastUpdatedEpochMs ?: return null
         if (nowMs - at > MAX_AGE_MS) return null
         val pv = v.pvPowerW ?: return null

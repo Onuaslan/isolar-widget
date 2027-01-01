@@ -9,6 +9,7 @@ import de.isolarwidget.live.LiveService
 import de.isolarwidget.logic.CloudTime
 import de.isolarwidget.logic.HomePoint
 import de.isolarwidget.logic.HomeReading
+import de.isolarwidget.logic.LiveKeep
 import de.isolarwidget.ui.Format
 import de.isolarwidget.ui.HomeTestResult
 import de.isolarwidget.ui.homeTestText
@@ -111,6 +112,41 @@ class HomeModuleTest {
         assertEquals(listOf("Haus", "Netz", "Akku"), r.missing)
     }
 
+    /** Zählerfelder „--“ wie am echten SH10T. */
+    private fun sh10t(pv: String, give: String, output: String, backup: String) = HomeReading.of(50, listOf(
+        HomePoint(HomeReading.LOAD, "--", "kW"), HomePoint(HomeReading.BUY, "--", "kW"), HomePoint(HomeReading.FEED, "--", "kW"),
+        HomePoint(HomeReading.PV, pv, "kW"), HomePoint(HomeReading.CHARGE, "0.000", "kW"), HomePoint(HomeReading.DISCHARGE, give, "kW"),
+        HomePoint(HomeReading.SOC, "28.5", "%"), HomePoint(HomeReading.OUTPUT, output, "kW"), HomePoint(HomeReading.BACKUP, backup, "W")))
+
+    /** Messungen an der echten Anlage: 01.01.2027 10:55 und 10:58 (Netz 0 W), 22.12.2026 17:48 (iSolarCloud: 782 W Bezug). */
+    @Test fun houseAndGridCalculatedWithoutMeter() {
+        val a = sh10t("4.283", "0.840", "4.960", "4911")
+        assertTrue(a.complete); assertEquals(4911.0, a.loadW!!, 0.01); assertEquals(0.0, a.gridW!!, 0.0); assertEquals(-840.0, a.batteryW!!, 0.01)
+        assertEquals(0.0, sh10t("4.404", "0.780", "5.007", "4895").gridW!!, 0.0)
+        assertEquals(793.0, sh10t("0.000", "0.000", "-0.030", "763").gridW!!, 0.01)
+        assertEquals(-2000.0, sh10t("3.000", "0.000", "2.900", "900").gridW!!, 0.01)
+        assertNull(a.balanceErrorW)
+        val m = a.mergeInto(null)
+        assertTrue(m.gridCalculated); assertTrue(m.fromHome); assertTrue("ausgeglichen" in m.gridBasis!!)
+        // Ohne Abgabe des Wechselrichters keine Rechnung
+        assertEquals(listOf("Haus", "Netz"), sh10t("1.0", "0.0", "--", "500").missing)
+    }
+
+    @Test fun liveStaysUntilCloudIsNewer() {
+        val m = 60_000L; val t = 1_800_000_000_000L
+        val live = PvValues(4283.0, 28.5, 0.0, 6.0, -840.0, 4911.0, fromHome = true, gridCalculated = true, measuredAtMs = t)
+        val cloud = PvValues(3800.0, 28.0, 0.0, 6.3, -719.0, 4500.0, measuredAtMs = t - 4 * m)
+        val kept = LiveKeep.merge(live, cloud, t + 3 * m)
+        assertEquals(4283.0, kept.pvPowerW!!, 0.0); assertEquals(6.3, kept.dailyYieldKwh!!, 0.0); assertTrue(kept.fromHome)
+        assertEquals(cloud.copy(measuredAtMs = t + m), LiveKeep.merge(live, cloud.copy(measuredAtMs = t + m), t + 5 * m))
+        assertEquals(cloud, LiveKeep.merge(live, cloud, t + 16 * m))
+        // Messzeit unbekannt: gilt als 10 min alt
+        val unknown = cloud.copy(measuredAtMs = null)
+        assertTrue(LiveKeep.merge(live, unknown, t + 9 * m).fromHome)
+        assertFalse(LiveKeep.merge(live, unknown, t + 10 * m).fromHome)
+        assertEquals(cloud, LiveKeep.merge(live.copy(fromHome = false), cloud, t))
+    }
+
     @Test fun mergeKeepsDailyValues() {
         val cloud = PvValues(645.0, 3.0, 798.0, 2.5, 0.0, 1443.0, gridBuyTodayKwh = 8.93, gridCalculated = true, gridBasis = "x")
         val m = HomeReading(99, 675.0, 282.0, -4.0, 389.0, 4.0).mergeInto(cloud)
@@ -143,9 +179,9 @@ class HomeModuleTest {
         assertTrue(Format.stand(snap(home.copy(fromHome = false))).startsWith("Werte von "))
         assertTrue(Format.stand(snap(home.copy(fromHome = false, measuredAtMs = null))).startsWith("Stand "))
         val noon = LocalTime.NOON
-        assertEquals(60_000L, LiveService.intervalMs(snap(home), noon, screenOn = true))
-        assertEquals(300_000L, LiveService.intervalMs(snap(home), noon, screenOn = false))
-        assertEquals(300_000L, LiveService.intervalMs(snap(home.copy(fromHome = false)), noon, screenOn = true))
+        // Live-Werte ändern den Hintergrund-Takt nicht
+        assertEquals(300_000L, LiveService.intervalMs(snap(home), noon))
+        assertEquals(300_000L, LiveService.intervalMs(snap(home.copy(fromHome = false)), noon))
     }
 
     @Test fun copyTextHasRawValues() {

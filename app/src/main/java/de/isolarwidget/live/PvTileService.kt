@@ -41,9 +41,9 @@ class PvTileService : TileService() {
         super.onClick()
         qsTile?.apply { subtitleCompat(this, "Aktualisiere…"); updateTile() }
         if (LiveService.running) {
-            runCatching { startService(android.content.Intent(this, LiveService::class.java).setAction(LiveService.ACTION_SYNC)) }
-                .onFailure { SyncScheduler.syncNow(this) }
-        } else SyncScheduler.syncNow(this)
+            runCatching { startService(android.content.Intent(this, LiveService::class.java).setAction(LiveService.ACTION_SYNC).putExtra(LiveService.EXTRA_LIVE, true)) }
+                .onFailure { SyncScheduler.refresh(this) }
+        } else SyncScheduler.refresh(this)
     }
 
     private suspend fun refreshTile() {

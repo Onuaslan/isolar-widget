@@ -12,7 +12,7 @@ import de.isolarwidget.ui.Format
  */
 object CarView {
     const val TITLE = "PV Control"
-    private const val LIVE_MS = 60_000L
+    private const val OPENING_MS = 60_000L
     private const val RETRY_MS = 2 * 60_000L
     private const val CLOUD_MS = 5 * 60_000L
 
@@ -72,14 +72,13 @@ object CarView {
     }
 
     /**
-     * Wartezeit bis zum nächsten Abruf, 0 = sofort. Direkt vom Modul jede Minute, aus iSolarCloud alle 5 min (öfter gibt es dort
+     * Wartezeit bis zum nächsten Abruf, 0 = sofort. Alle 5 min (öfter gibt es in iSolarCloud
      * nichts Neues), nach einem Fehler nach 2 min. Beim Öffnen ([opening]) reichen schon Werte, die älter als 1 min sind.
      */
     fun waitMs(s: PvSnapshot, now: Long, opening: Boolean = false): Long {
         val every = when {
-            opening -> LIVE_MS
+            opening -> OPENING_MS
             s.status != SyncStatus.OK -> RETRY_MS
-            s.values?.fromHome == true -> LIVE_MS
             else -> CLOUD_MS
         }
         val age = now - (s.lastAttemptEpochMs ?: return 0L)

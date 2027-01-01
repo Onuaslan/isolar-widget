@@ -15,7 +15,6 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import de.isolarwidget.data.PvRepository
 import de.isolarwidget.data.cache.PvSnapshot
-import de.isolarwidget.data.cache.SyncStatus
 import de.isolarwidget.settings.AppSettings
 import de.isolarwidget.worker.SyncRunner
 import de.isolarwidget.worker.SyncScheduler
@@ -42,7 +41,7 @@ class LiveService : Service() {
             scope.launch {
                 val s = PvRepository.get(context).cache.current()
                 val age = System.currentTimeMillis() - (s.lastAttemptEpochMs ?: 0L)
-                if (age > if (s.values?.fromHome == true) 50_000L else 4 * 60_000L) syncNow()
+                if (age > 4 * 60_000L) syncNow()
             }
         }
     }
@@ -68,7 +67,7 @@ class LiveService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
-            ACTION_SYNC -> syncNow()
+            ACTION_SYNC -> syncNow(intent.getBooleanExtra(EXTRA_LIVE, false))
             else -> {
                 // Start: holen, wenn die letzten Werte älter als der Takt sind, sonst nur den Wecker stellen
                 scope.launch {
@@ -81,12 +80,12 @@ class LiveService : Service() {
         return START_STICKY
     }
 
-    private fun syncNow() {
+    private fun syncNow(live: Boolean = false) {
         scope.launch {
             val pm = getSystemService(PowerManager::class.java)
             val lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pvcontrol:sync").apply { acquire(90_000L) }
             try {
-                SyncRunner.run(this@LiveService)
+                SyncRunner.run(this@LiveService, live)
             } finally {
                 if (lock.isHeld) lock.release()
             }
@@ -102,6 +101,8 @@ class LiveService : Service() {
 
     companion object {
         const val ACTION_SYNC = "de.isolarwidget.live.SYNC"
+        /** Nutzer hat selbst aktualisiert: Werte direkt vom Wechselrichter holen. */
+        const val EXTRA_LIVE = "live"
         const val ACTION_STOP = "de.isolarwidget.live.STOP"
 
         @Volatile var running = false
@@ -109,20 +110,17 @@ class LiveService : Service() {
 
         /**
          * Takt: 5 min, solange die Anlage erzeugt; sonst 15 min; nachts (22–5 Uhr) 30 min.
-         * Sungrow erneuert die Cloud-Werte nur etwa alle 5 Minuten, öfter bringt nichts. Kommen die Werte direkt vom
-         * Modul, ist es bei eingeschaltetem Bildschirm ([screenOn]) 1 min; bei ausgeschaltetem bleibt der Takt, das schont den Akku.
+         * Sungrow erneuert die Cloud-Werte nur etwa alle 5 Minuten, öfter bringt nichts.
+         * Live-Werte vom Wechselrichter gibt es nur beim Tippen auf „Aktualisieren“, sie ändern den Takt nicht.
          */
-        fun intervalMs(s: PvSnapshot, now: LocalTime = LocalTime.now(), screenOn: Boolean = false): Long {
+        fun intervalMs(s: PvSnapshot, now: LocalTime = LocalTime.now()): Long {
             val min = when {
-                screenOn && s.values?.fromHome == true && s.status == SyncStatus.OK -> 1
                 now.hour >= 22 || now.hour < 5 -> 30
                 (s.values?.pvPowerW ?: 0.0) > 20.0 -> 5
                 else -> 15
             }
             return min * 60_000L
         }
-
-        fun screenOn(context: Context): Boolean = context.getSystemService(PowerManager::class.java)?.isInteractive == true
 
         /** Startet den Live-Modus, falls er eingeschaltet und die App eingerichtet ist. Wirft nie. */
         fun ensure(context: Context) {

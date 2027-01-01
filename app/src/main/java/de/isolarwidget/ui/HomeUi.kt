@@ -50,7 +50,7 @@ fun HomeModeCard(a: HomeAccess, onEdit: (HomeAccess) -> Unit, onEnable: (Boolean
     CardTitle("Zu Hause direkt auslesen")
     SettingSwitch(
         "Direkt vom Wechselrichter", a.enabled, { on -> if (!on || a.pin != null) onEnable(on) else onTest() },
-        divider = false, sub = "Im WLAN zu Hause und unterwegs über VPN, sonst Cloud",
+        divider = false, sub = "Beim Tippen auf Aktualisieren, zu Hause oder über VPN. Sonst Cloud",
     )
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(a.host, { onEdit(a.copy(host = it)) }, label = { Text("Adresse des Moduls") }, singleLine = true,
@@ -93,18 +93,18 @@ fun HomeTestScreen(result: HomeTestResult?, busy: Boolean, enabled: Boolean, onE
                     CardTitle(if (r.complete) "Verbunden" else "Verbunden, aber nicht vollständig")
                     Text("Direkt vom Wechselrichter · gemessen ${clock(r.atMs)}", color = Pv.Sub, fontSize = 13.sp, modifier = Modifier.padding(top = 3.dp, bottom = 8.dp))
                     ValueRow("PV", Format.power(r.pvW), r.pvW != null)
-                    ValueRow("Haus", Format.power(r.loadW), r.loadW != null)
+                    ValueRow(if (r.calculatedFromW != null) "Haus (berechnet)" else "Haus", Format.power(r.loadW), r.loadW != null)
                     if (r.socPct != null) ValueRow("Akku", LiveCompare.batteryText(r.batteryW), r.batteryW != null)
-                    ValueRow("Netz", LiveCompare.gridText(r.gridW), r.gridW != null)
+                    ValueRow(if (r.calculatedFromW != null) "Netz (berechnet)" else "Netz", LiveCompare.gridText(r.gridW), r.gridW != null)
                     if (r.socPct != null) ValueRow("Ladestand", Format.percent(r.socPct), true)
                     HorizontalDivider(color = Pv.CardBorder)
                     Text(
-                        if (r.complete) "Vergleiche die Werte jetzt mit der iSolarCloud-App. Passen sie, schalte den Heimnetz-Modus ein."
-                        else "Es fehlt: ${r.missing.joinToString()}. Der Heimnetz-Modus bleibt deshalb aus, das Widget nimmt weiter die Cloud.",
+                        if (r.complete) "Vergleiche die Werte mit der iSolarCloud-App, sie ist bis zu 10 Minuten älter. Passen sie, schalte den Direktabruf ein."
+                        else "Es fehlt: ${r.missing.joinToString()}. Der Direktabruf bleibt deshalb aus, das Widget nimmt weiter die Cloud.",
                         color = Pv.Text, fontSize = 14.sp, lineHeight = 19.sp, modifier = Modifier.padding(vertical = 10.dp),
                     )
                     if (r.complete) {
-                        if (enabled) Text("● Heimnetz-Modus ist eingeschaltet", color = Pv.Green, fontSize = 14.sp)
+                        if (enabled) Text("● Direktabruf ist eingeschaltet", color = Pv.Green, fontSize = 14.sp)
                         else GradientButton("Werte passen, einschalten", enabled = !busy, onClick = onEnable)
                     }
                 }
@@ -147,6 +147,7 @@ fun homeTestText(t: HomeTestResult): String = buildString {
         append("Gemessen ${clock(r.atMs)} · ${t.device}\n")
         append("PV ${Format.power(r.pvW)} · Haus ${Format.power(r.loadW)} · Akku ${LiveCompare.batteryText(r.batteryW)} · Netz ${LiveCompare.gridText(r.gridW)} · Ladestand ${Format.percent(r.socPct)}\n")
         r.balanceErrorW?.let { append("Kontrolle Haus − PV + Akku: weicht ${Math.round(it)} W vom gemessenen Netz ab\n") }
+        r.basis?.let { append("Rechnung: $it\n") }
         append("\n").append(r.raw.joinToString("\n") { "${it.name} = ${it.value} ${it.unit}".trim() })
     }
 }

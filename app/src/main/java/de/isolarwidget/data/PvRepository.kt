@@ -7,6 +7,7 @@ import de.isolarwidget.logic.GridBalance
 import de.isolarwidget.logic.HomeReading
 import de.isolarwidget.logic.LiveCompare
 import de.isolarwidget.logic.LiveFresh
+import de.isolarwidget.logic.LiveKeep
 import de.isolarwidget.logic.RawPoint
 
 import android.content.Context
@@ -28,6 +29,8 @@ import de.isolarwidget.data.cache.DayCurve
 import de.isolarwidget.data.cache.PvCache
 import de.isolarwidget.data.cache.PvValues
 import de.isolarwidget.data.history.HistoryStore
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -107,45 +110,51 @@ class PvRepository private constructor(context: Context) {
     @Volatile var lastSource: String = "noch kein Abruf"
         private set
 
-    /** Heimnetz-Modus: Messwerte direkt vom Modul am Wechselrichter. */
+    /** Direktabruf: Messwerte vom Modul am Wechselrichter, nur wenn der Nutzer auf „Aktualisieren“ tippt. */
     val home = HomeSource(context, store)
 
-    @Volatile private var lastCloudAttemptMs = 0L
-
-    /** true, wenn der letzte [sync] auch iSolarCloud gefragt hat (false = nur das Modul im Heimnetz). */
-    @Volatile var lastSyncUsedCloud = true
-        private set
-
     /**
-     * Holt Werte und schreibt den Cache. Wirft nie; Fehler landen als STALE/ERROR im Cache.
-     * Zu Hause kommen die Leistungen direkt vom Modul; iSolarCloud wird dann nur etwa alle 5 min für Tageswerte und Kurve gefragt.
+     * Holt Werte aus iSolarCloud und schreibt den Cache. Wirft nie; Fehler landen als STALE/ERROR im Cache.
+     * [live] = der Nutzer hat auf „Aktualisieren“ getippt: Dann kommen die Leistungen, wenn möglich, direkt vom Wechselrichter.
+     * @return immer die Cloud-Werte (für WP Control und Hinweise), auch wenn der Cache Live-Werte zeigt.
      */
-    suspend fun sync(): Result<PvValues> {
-        val cloudDue = System.currentTimeMillis() - lastCloudAttemptMs >= CLOUD_EVERY_MS
-        val early = if (cloudDue) null else home.readOrNull()
-        if (early != null) {
-            lastSyncUsedCloud = false
-            return Result.success(saveHome(early, cache.current().values, null))
-        }
-        lastSyncUsedCloud = true
-        lastCloudAttemptMs = System.currentTimeMillis()
+    suspend fun sync(live: Boolean = false): Result<PvValues> = coroutineScope {
+        // Gleichzeitig mit der Cloud, damit „Aktualisieren“ kaum länger dauert
+        val direct = async { if (live && store.plantId != null) readHome() else null }
         val cloud = cloudValues()
         val plantId = store.plantId
-        val curve = if (cloud.isSuccess && plantId != null) loadCurve(plantId, cache.current().curve) else null
-        // Erst nach der Cloud messen, damit die Live-Werte beim Zeichnen möglichst frisch sind
-        val live = if (cloudDue && plantId != null) home.readOrNull() else null
-        if (live != null) return Result.success(saveHome(live, cloud.getOrNull() ?: cache.current().values, curve))
-        cloud.onSuccess { cache.saveSuccess(it, curve) }
-            .onFailure { cache.saveFailure(describe(it)) }
-        return cloud
+        val before = cache.current()
+        val curve = if (cloud.isSuccess && plantId != null) loadCurve(plantId, before.curve) else null
+        val reading = direct.await()
+        val now = System.currentTimeMillis()
+        val fetched = cloud.getOrNull()
+        when {
+            reading != null -> {
+                val v = reading.mergeInto(fetched ?: before.values)
+                // Cloud-Werte ohne Messzeit: Abrufzeit merken, damit sie neben den Live-Werten nicht frischer wirken
+                val behind = fetched?.let { it.copy(measuredAtMs = it.measuredAtMs ?: now) }
+                    ?: before.cloudValues?.let { it.copy(measuredAtMs = it.measuredAtMs ?: before.lastUpdatedEpochMs) }
+                cache.saveSuccess(v, curve, now, behind)
+                lastSource = "direkt vom Wechselrichter" + if (v.gridCalculated) ", berechnet" else ""
+                pollLog.add(reading.atMs, PollLog.line(v.pvPowerW, v.loadPowerW, v.batteryPowerW, v.gridPowerW, !v.gridCalculated,
+                    "Direktabruf" + v.gridBasis?.let { " · $it" }.orEmpty()))
+            }
+            fetched != null -> cache.saveSuccess(
+                LiveKeep.merge(before.values, fetched, now), curve, now, fetched.copy(measuredAtMs = fetched.measuredAtMs ?: now),
+            )
+            else -> cache.saveFailure(describe(cloud.exceptionOrNull()!!))
+        }
+        cloud
     }
 
-    private suspend fun saveHome(r: HomeReading, base: PvValues?, curve: DayCurve?): PvValues {
-        val v = r.mergeInto(base)
-        cache.saveSuccess(v, curve, r.atMs)
-        lastSource = "Heimnetz, direkt vom Modul am Wechselrichter"
-        pollLog.add(r.atMs, PollLog.line(v.pvPowerW, v.loadPowerW, v.batteryPowerW, v.gridPowerW, true, "Heimnetz"))
-        return v
+    /** Ein Fehler beim Direktabruf darf den Cloud-Abruf nie stören. */
+    private suspend fun readHome(): HomeReading? = try {
+        home.readOrNull()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        android.util.Log.w("PvRepository", "Direktabruf fehlgeschlagen", e)
+        null
     }
 
     /** Von wann die Cloud-Werte sind: Vergleich mit der 5-Minuten-Reihe. Fehler sind egal, dann bleibt es bei der Abrufzeit. */
@@ -568,8 +577,6 @@ class PvRepository private constructor(context: Context) {
     }
 
     companion object {
-        /** Etwas unter 5 min, damit der 5-Minuten-Takt nie eine Runde auslässt. */
-        private const val CLOUD_EVERY_MS = 4 * 60_000L + 30_000L
 
         @Volatile private var instance: PvRepository? = null
         fun get(context: Context): PvRepository =

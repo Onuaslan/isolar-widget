@@ -20,7 +20,7 @@ data class HomeAccess(
     val enabled: Boolean = false,
 )
 
-/** Heimnetz-Modus: liest das Modul, wenn er eingeschaltet und das Handy zu Hause oder per VPN verbunden ist. */
+/** Direktabruf beim Aktualisieren: liest das Modul, wenn er eingeschaltet und das Handy zu Hause oder per VPN verbunden ist. */
 class HomeSource(context: Context, private val store: CredentialStore) {
     private val app = context.applicationContext
 

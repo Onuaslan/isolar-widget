@@ -34,10 +34,10 @@ object SyncRunner {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /** Abruf, der auch dann sauber zu Ende läuft, wenn die Ansicht dahinter (z. B. im Auto) geschlossen wird. */
-    fun start(context: Context): Job {
+    fun start(context: Context, live: Boolean = false): Job {
         val app = context.applicationContext
         return scope.launch {
-            runCatching { run(app) }.onFailure { android.util.Log.w("SyncRunner", "Abruf abgebrochen", it) }
+            runCatching { run(app, live) }.onFailure { android.util.Log.w("SyncRunner", "Abruf abgebrochen", it) }
         }
     }
 
@@ -55,18 +55,18 @@ object SyncRunner {
         ))
     }
 
-    suspend fun run(context: Context) = mutex.withLock {
+    /** [live] = Nutzer hat auf „Aktualisieren“ getippt: zu Hause direkt vom Wechselrichter lesen, sonst nur iSolarCloud. */
+    suspend fun run(context: Context, live: Boolean = false) = mutex.withLock {
         val app = context.applicationContext
         val repo = PvRepository.get(app)
         val settings = AppSettings.get(app)
-        var ok = false
+        var cloud: PvValues? = null
         val before = repo.cache.current()
         try {
             // Werte auch an WP Control (Wärmepumpe) geben: PV-Überschuss → Warmwasser
-            ok = repo.sync().onSuccess {
-                // Im Minutentakt des Heimnetz-Modus nur bei jeder Cloud-Runde (etwa alle 5 min) senden, dann aber mit Live-Werten
-                if (repo.lastSyncUsedCloud) signalHeatPump(app, settings, it)
-            }.onFailure { signalHeatPump(app, settings, null) }.isSuccess
+            // Immer mit den Cloud-Werten, auch wenn Live-Werte angezeigt werden
+            cloud = repo.sync(live).getOrNull()
+            signalHeatPump(app, settings, cloud)
         } finally {
             repo.cache.setSyncing(false)
             Widgets.updateAll(app)
@@ -74,26 +74,25 @@ object SyncRunner {
             val snap = repo.cache.current()
             val cfg = settings.current()
             Notifier.showLive(app, snap, cfg)
-            if (cfg.liveMode && repo.isConfigured) LiveService.scheduleNext(app, LiveService.intervalMs(snap, screenOn = LiveService.screenOn(app)))
+            if (cfg.liveMode && repo.isConfigured) LiveService.scheduleNext(app, LiveService.intervalMs(snap))
         }
-        if (ok) {
-            val snap = repo.cache.current()
+        val v = cloud
+        if (v != null) {
             val cfg = settings.current()
             SyncPause.between(
                 before.lastUpdatedEpochMs, System.currentTimeMillis(), cfg.liveMode, generating = (before.values?.pvPowerW ?: 0.0) > 20.0,
             )?.let { settings.saveSyncPause(it) }
-            val v = snap.values
             val (state, actions) = NotifyRules.evaluate(
-                soc = v?.batterySocPct,
+                soc = v.batterySocPct,
                 surplusW = Surplus.surplusW(v),
-                feedInW = v?.gridPowerW?.let { if (it < 0) -it else 0.0 },
+                feedInW = v.gridPowerW?.let { if (it < 0) -it else 0.0 },
                 cfg = cfg.notify, state = settings.notifyState(),
                 now = LocalDateTime.now(), nowMs = System.currentTimeMillis(),
             )
             settings.saveNotifyState(state)
             Notifier.apply(app, actions)
             // Eigener Auftrag: Das Nachladen dauert, und ein Tipp auf „Aktualisieren“ ginge so lange ins Leere
-            if (repo.lastSyncUsedCloud) SyncScheduler.backfill(app)
+            SyncScheduler.backfill(app)
         }
         // Sonnen-Prognose höchstens alle 3 h; Fehler (offline) ändern nichts am Rest
         val fc = settings.current().forecast

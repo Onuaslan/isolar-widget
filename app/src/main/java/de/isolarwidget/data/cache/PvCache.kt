@@ -24,7 +24,17 @@ class PvCache(context: Context) {
 
     suspend fun current(): PvSnapshot = snapshot.first()
 
-    suspend fun saveSuccess(values: PvValues, curve: DayCurve?, now: Long = System.currentTimeMillis()) = store.edit {
+    /** [cloud] = Cloud-Werte dahinter, wenn [values] Live-Werte vom Wechselrichter sind. */
+    suspend fun saveSuccess(values: PvValues, curve: DayCurve?, now: Long = System.currentTimeMillis(), cloud: PvValues? = null) = store.edit {
+        val c = cloud.takeIf { values.fromHome }
+        it[CLOUD] = c != null
+        it.putOrRemove(CLOUD_PV, c?.pvPowerW)
+        it.putOrRemove(CLOUD_LOAD, c?.loadPowerW)
+        it.putOrRemove(CLOUD_GRID, c?.gridPowerW)
+        it.putOrRemove(CLOUD_BATT, c?.batteryPowerW)
+        it.putOrRemove(CLOUD_SOC, c?.batterySocPct)
+        val cloudAt = c?.measuredAtMs
+        if (cloudAt == null) it.remove(CLOUD_AT) else it[CLOUD_AT] = cloudAt
         it.putOrRemove(PV, values.pvPowerW)
         it.putOrRemove(SOC, values.batterySocPct)
         it.putOrRemove(GRID, values.gridPowerW)
@@ -85,6 +95,11 @@ class PvCache(context: Context) {
         message = this[MESSAGE] ?: if (this[HAS_VALUES] != true) "Noch keine Daten" else null,
         syncing = this[SYNCING] == true,
         curve = this[CURVE]?.let(::decode) ?: DayCurve.EMPTY,
+        cloud = if (this[CLOUD] == true) PvValues(
+            pvPowerW = this[CLOUD_PV], batterySocPct = this[CLOUD_SOC], gridPowerW = this[CLOUD_GRID], dailyYieldKwh = this[YIELD],
+            batteryPowerW = this[CLOUD_BATT], loadPowerW = this[CLOUD_LOAD], consumptionTodayKwh = this[CONSUMPTION],
+            gridBuyTodayKwh = this[BUY], feedInTodayKwh = this[FEED], measuredAtMs = this[CLOUD_AT],
+        ) else null,
     )
 
     companion object {
@@ -105,6 +120,13 @@ class PvCache(context: Context) {
         private val GRID_BASIS = stringPreferencesKey("grid_basis")
         private val FROM_HOME = booleanPreferencesKey("from_home")
         private val MEASURED_AT = longPreferencesKey("measured_at_epoch_ms")
+        private val CLOUD = booleanPreferencesKey("cloud_behind_live")
+        private val CLOUD_PV = doublePreferencesKey("cloud_pv_w")
+        private val CLOUD_LOAD = doublePreferencesKey("cloud_load_w")
+        private val CLOUD_GRID = doublePreferencesKey("cloud_grid_w")
+        private val CLOUD_BATT = doublePreferencesKey("cloud_battery_w")
+        private val CLOUD_SOC = doublePreferencesKey("cloud_soc_pct")
+        private val CLOUD_AT = longPreferencesKey("cloud_measured_at_ms")
         private val CURVE = stringPreferencesKey("day_curve")
         private val HAS_VALUES = booleanPreferencesKey("has_values")
         private val UPDATED = longPreferencesKey("last_updated_epoch_ms")

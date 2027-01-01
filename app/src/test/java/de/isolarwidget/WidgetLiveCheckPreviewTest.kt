@@ -87,6 +87,13 @@ class WidgetLiveCheckPreviewTest {
     private val home = with(de.isolarwidget.logic.HomeReading) {
         of(at, listOf(p(PV, "2.800"), p(LOAD, "0.600"), p(FEED, "1.900"), p(BUY, "0.000"), p(CHARGE, "0.300"), p(DISCHARGE, "0.000"), p(SOC, "78.0", "%")))
     }
+    private val sh10t = with(de.isolarwidget.logic.HomeReading) {
+        of(at, listOf(p(PV, "4.283"), p(LOAD, "--"), p(FEED, "--"), p(BUY, "--"), p(CHARGE, "0.000"), p(DISCHARGE, "0.840"), p(SOC, "28.5", "%"),
+            p(OUTPUT, "4.960"), p(BACKUP, "4911", "W")))
+    }
+    @Test fun homeTestCalculated() = render("app_heimnetz_test_berechnet.png", ThemeMode.DUNKEL) {
+        de.isolarwidget.ui.HomeTestScreen(de.isolarwidget.ui.HomeTestResult(sh10t, "SH10T", null), false, false, {}, {}, {})
+    }
     private val access = de.isolarwidget.data.home.HomeAccess("192.168.178.85", "user", "beispiel", "x", true)
     @Test fun homeCard() = render("app_heimnetz_karte.png", ThemeMode.DUNKEL) {
         Column(Modifier.padding(18.dp)) { de.isolarwidget.ui.HomeModeCard(access, {}, {}, {}) }
@@ -114,9 +121,10 @@ class WidgetLiveCheckPreviewTest {
     @Test fun wpControlCardLight() = wpCard("app_wp_control_aus_hell.png", ThemeMode.HELL, wpCheck(900.0, false), null)
 
     // Kopf, „Gerade“ und Kacheln bei verschiedenen Schriftgrößen, wie auf dem Handy des Nutzers (360 dp breit)
-    private fun top(name: String, fontScale: Float) {
+    private fun top(name: String, fontScale: Float, live: Boolean = false) {
         org.robolectric.RuntimeEnvironment.setFontScale(fontScale)
         val v = PvValues(0.0, 41.0, 0.0, 14.0, loadPowerW = 650.0, batteryPowerW = -650.0, consumptionTodayKwh = 18.91, measuredAtMs = at)
+            .let { if (live) sh10t.mergeInto(it) else it }
         val s = PvSnapshot(v, at, at, SyncStatus.OK, null, false)
         render(name, ThemeMode.DUNKEL) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -125,6 +133,8 @@ class WidgetLiveCheckPreviewTest {
         }
     }
     @Test @Config(qualifiers = "w360dp-h600dp-xhdpi") fun fontNormal() = top("app_schrift_normal.png", 1f)
+    @Test @Config(qualifiers = "w360dp-h600dp-xhdpi") fun liveNormal() = top("app_live_werte.png", 1f, live = true)
+    @Test @Config(qualifiers = "w360dp-h600dp-xhdpi") fun liveLarge() = top("app_live_werte_gross.png", 1.3f, live = true)
     @Test @Config(qualifiers = "w360dp-h600dp-xhdpi") fun fontLarge() = top("app_schrift_gross.png", 1.3f)
     @Test @Config(qualifiers = "w360dp-h700dp-xhdpi") fun fontHuge() = top("app_schrift_riesig.png", 2f)
 }

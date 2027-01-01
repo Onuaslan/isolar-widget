@@ -46,10 +46,10 @@ class CarViewTest {
 
     @Test fun pace() {
         val cloud = live.copy(fromHome = false)
-        assertEquals(1 * min, CarView.waitMs(snap(live), now))
+        assertEquals(5 * min, CarView.waitMs(snap(live), now))
         assertEquals(5 * min, CarView.waitMs(snap(cloud), now))
         assertEquals(2 * min, CarView.waitMs(snap(live, SyncStatus.STALE), now))
-        assertEquals(0L, CarView.waitMs(snap(live), now + 3 * min))
+        assertEquals(0L, CarView.waitMs(snap(live), now + 6 * min))
         assertEquals(0L, CarView.waitMs(snap(null, SyncStatus.ERROR, attempt = null), now))
         // Beim Öffnen auch Cloud-Werte neu holen, sobald sie älter als 1 min sind
         assertEquals(0L, CarView.waitMs(snap(cloud), now + 2 * min, opening = true))

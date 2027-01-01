@@ -264,14 +264,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             append("== Widget zeigt (Stand ${at(snap.lastUpdatedEpochMs)}) ==\n")
             append("Ampel: ${Format.ampel(amp)}\n")
             append("Netz: ${w(v?.gridPowerW)} (+ Bezug / − Einspeisung)\n")
-            append("Netzwert-Quelle: ${if (v?.gridCalculated == true) "berechnet, ${v.gridBasis}" else if (v?.fromHome == true) "Heimnetz, direkt vom Modul" else if (v?.gridPowerW != null) "Live-Wert" else "keine"}")
+            append("Netzwert-Quelle: ${if (v?.gridCalculated == true) "berechnet, ${v.gridBasis}" else if (v?.fromHome == true) "direkt vom Wechselrichter" else if (v?.gridPowerW != null) "Live-Wert" else "keine"}")
             append(" · letzter Abruf: ${repo.lastSource}\n")
             append("Akku: ${de.isolarwidget.logic.LiveCompare.batteryText(v?.batteryPowerW)}\n")
             append("PV: ${w(v?.pvPowerW)}   Haus: ${w(v?.loadPowerW)}   Akku-Stand: ${v?.batterySocPct?.let { "${Math.round(it)} %" } ?: "–"}\n")
             append("Heute: Bezug ${Format.number(v?.gridBuyTodayKwh)} kWh, Einspeisung ${Format.number(v?.feedInTodayKwh)} kWh\n")
             v?.gridBasis?.let { append("Rechnung: $it\n") }
             append("Messzeit: ${v?.measuredAtMs?.let { at(it) } ?: "unbekannt"}\n")
-            if (repo.store.home.enabled) repo.home.lastError?.let { append("Heimnetz zuletzt: $it\n") }
+            if (repo.store.home.enabled) repo.home.lastError?.let { append("Direktabruf zuletzt: $it\n") }
             append("\n")
             append("== Letzte Abrufe (neueste zuerst) ==\n")
             append(repo.pollLog.entries().joinToString("\n").ifEmpty { "noch keine" }).append("\n\n")
@@ -285,7 +285,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun syncNow() = viewModelScope.launch {
         repo.cache.setSyncing(true)
         Widgets.updateAll(getApplication())
-        SyncScheduler.syncNow(getApplication())
+        SyncScheduler.refresh(getApplication())
     }
 
     fun logout() = viewModelScope.launch {
