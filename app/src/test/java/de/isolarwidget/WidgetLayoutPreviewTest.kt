@@ -163,4 +163,15 @@ class WidgetLayoutPreviewTest {
     @Test fun washNowHouse() = washNow("widget_wide_4x3_honor_wasch_haus.png", 2500.0, 2600.0)
     @Test fun washNowWait() = washNow("widget_wide_4x3_honor_wasch_warten.png", 300.0, 600.0, todayW = 260.0)
     @Test fun washNowForecast() = washNow("widget_wide_4x3_honor_wasch_nicht.png", 200.0, 600.0)
+
+    /** Nach „Aktualisieren“ im Heimnetz: Hinweis und Kurvenende zeigen live 4,1 kW, obwohl die Cloud noch 3,2 kW meldet. */
+    @Test fun washNowLive() = honor {
+        val t = System.currentTimeMillis()
+        val cloud = snap.values!!.copy(pvPowerW = 3100.0, loadPowerW = 3200.0, gridPowerW = 0.0, batteryPowerW = -100.0)
+        val live = cloud.copy(pvPowerW = 3300.0, loadPowerW = 4100.0, batteryPowerW = -800.0, fromHome = true, measuredAtMs = t)
+        val n = java.time.LocalTime.now().let { (it.hour * 60 + it.minute) / 15 }
+        fun line(w: Float) = List(96) { i -> if (i > n) null else if (i > n - 4) w else 400f }
+        render("widget_wide_4x3_honor_wasch_live.png", WideWidget(), DpSize(250.dp, 240.dp), DpSize(310.dp, 255.dp),
+            snap.copy(values = live, cloud = cloud, curve = DayCurve(LocalDate.now().toString(), line(3100f), line(3200f))), o = hourlyOutlook(60.0))
+    }
 }

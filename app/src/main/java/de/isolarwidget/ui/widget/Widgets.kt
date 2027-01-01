@@ -175,7 +175,7 @@ class WideWidget : CacheWidget() {
         val labels = curveH >= 28.dp
         val gap = if (c) 4.dp else 10.dp
         val valueSize = if (c) 18.sp else 22.sp
-        val curve = s.todayCurve()
+        val curve = s.displayCurve(LocalDate.now())
         Card(c, tight = !showCurve) {
             Header(s, c, extras = !tall)
             Spacer(GlanceModifier.defaultWeight())
@@ -380,8 +380,6 @@ private fun realHeight(): Dp {
     return if (h > 0) maxOf(h.dp, stage) else stage
 }
 
-private fun PvSnapshot.todayCurve(): DayCurve =
-    if (curve.date == LocalDate.now().toString()) curve else DayCurve.EMPTY
 
 @Composable
 private fun Card(compact: Boolean, tight: Boolean = false, content: @Composable ColumnScope.() -> Unit) {

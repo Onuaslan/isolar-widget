@@ -112,12 +112,37 @@ class WashNowTest {
         assertEquals(-300.0, WashNow.live(snap(discharging, t), now, t)!!.surplusW, 0.1)
         // Netzwert fehlt: PV − Haus
         assertEquals(1900.0, WashNow.live(snap(charging.copy(gridPowerW = null), t), now, t)!!.surplusW, 0.1)
-        // Live-Werte nach „Aktualisieren“ zählen nicht, nur die Cloud-Werte dahinter
+        // Nach „Aktualisieren“ zählen die angezeigten Live-Werte, nicht die älteren Cloud-Werte dahinter
         val live = discharging.copy(fromHome = true, measuredAtMs = t)
-        assertEquals(1900.0, WashNow.live(snap(live, t).copy(cloud = charging), now, t)!!.surplusW, 0.1)
-        assertNull(WashNow.live(snap(live, t), now, t))
+        assertEquals(-300.0, WashNow.live(snap(live, t).copy(cloud = charging), now, t)!!.surplusW, 0.1)
         assertNull(WashNow.live(snap(charging, t), now, t + 16 * 60_000L))
         assertNull(WashNow.live(snap(charging.copy(measuredAtMs = t - 16 * 60_000L), t), now, t))
+    }
+
+    @Test fun hintNamesTheLiveHouseLoad() {
+        val t = 1_000_000_000L
+        val cloud = PvValues(pvPowerW = 3100.0, batterySocPct = 62.0, gridPowerW = 0.0, dailyYieldKwh = null, batteryPowerW = -100.0, loadPowerW = 3200.0)
+        val live = cloud.copy(pvPowerW = 3300.0, batteryPowerW = -800.0, loadPowerW = 4100.0, fromHome = true, measuredAtMs = t)
+        assertEquals("Haus braucht 4,1 kW", rec(grey, WashNow.live(snap(live, t).copy(cloud = cloud), now, t))!!.sub)
+        assertEquals("Haus braucht 3,2 kW", rec(grey, WashNow.live(snap(cloud, t), now, t))!!.sub)
+    }
+
+    @Test fun widgetCurveEndsWithLiveValues() {
+        val zone = java.time.ZoneId.of("Europe/Vienna")
+        fun at(h: Int, m: Int) = d0.atTime(h, m).atZone(zone).toInstant().toEpochMilli()
+        val line = List<Float?>(96) { if (it <= 44) 3200f else null } // bis 11:00
+        val cloud = PvValues(pvPowerW = 3100.0, batterySocPct = 62.0, gridPowerW = 0.0, dailyYieldKwh = null, loadPowerW = 3200.0)
+        fun live(ms: Long) = snap(cloud.copy(pvPowerW = 3300.0, loadPowerW = 4100.0, fromHome = true, measuredAtMs = ms), ms)
+            .copy(curve = DayCurve(d0.toString(), line, line))
+        val c = live(at(11, 20)).displayCurve(d0, zone)
+        assertEquals(4100f, c.load[45]!!, 0.1f)
+        assertEquals(3300f, c.pv.last { it != null }!!, 0.1f)
+        assertEquals(3200f, c.load[44]!!, 0.1f)
+        // Cloud-Werte, neuere Kurve oder Live-Stand von gestern: Kurve bleibt, wie iSolarCloud sie liefert
+        assertEquals(line, live(at(11, 20)).let { it.copy(values = cloud) }.displayCurve(d0, zone).load)
+        assertEquals(line, live(at(10, 40)).displayCurve(d0, zone).load)
+        assertEquals(line, live(at(11, 20) - 86_400_000L).displayCurve(d0, zone).load)
+        assertEquals(DayCurve.EMPTY, live(at(11, 20)).displayCurve(d0.plusDays(1), zone))
     }
 
     @Test fun recentPvUsesLastHalfHourOfToday() {
